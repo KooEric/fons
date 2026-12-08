@@ -127,3 +127,23 @@ when set), mode `0600`. Nothing leaves the machine.
 `FONS_AUDIT=<path>` writes elsewhere, `FONS_AUDIT_SQL=hash` keeps `sql_sha256` instead of the
 SQL. Read it with `fons log` (`--source`, `--since 24h`, `--refused`, `--surface mcp`, `-n`,
 `--json`).
+
+## Catalog: where a table lives
+
+`fons catalog --json` tells other tools which tables each source holds, so a table named in
+code (`sales.orders`) can be traced to the source that has it. arche reads it.
+
+```json
+{"version": 1, "sources": [
+  {"name": "wh", "kind": "redshift", "remote": true, "schema": "public", "tables": ["sales.orders"]},
+  {"name": "lake", "kind": "trino", "remote": true, "catalog": "hive", "schema": "web", "tables": ["web.events"]},
+  {"name": "events", "kind": "files", "tables": ["events"]}
+]}
+```
+
+`tables` are `schema.table`, without the tables the source's policy denies. `catalog` and
+`schema` are the defaults a bare name in that source's SQL resolves to. Only names are
+listed, never rows. `--schema` limits the listing to those schemas plus the source's default one. Without it
+Trino, Presto and Spark list their default schema only (a Hive metastore can hold thousands); Redshift, Snowflake and local databases list
+every schema. A source that cannot be reached keeps an `error` and the rest are still listed
+(exit 1).

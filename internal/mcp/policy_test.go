@@ -53,7 +53,11 @@ func TestPolicyInMCP(t *testing.T) {
 		call(4, "peek", map[string]any{"table": "wh.hr.salaries"}),
 		call(5, "query", map[string]any{"sql": "select id from wh.users where note = 'vip'"}),
 		call(6, "peek", map[string]any{"table": "wh.main.users", "rows": 10}),
+		call(7, "list_tables", map[string]any{"source": "wh"}),
 	)
+	if got, _ := text(t, r[7]); strings.Contains(got, "salaries") || !strings.Contains(got, "main.users") {
+		t.Errorf("list_tables shows a denied table: %s", got)
+	}
 	got, isErr := text(t, r[2])
 	if isErr || !strings.Contains(got, `"masked_columns":["note"]`) || strings.Contains(got, "vip") || !strings.Contains(got, `"truncated":true`) || !strings.Contains(got, `"row_count":2`) {
 		t.Fatalf("query: %v %s", isErr, got)
@@ -77,7 +81,7 @@ func TestPolicyInMCP(t *testing.T) {
 	}
 	defer f.Close()
 	entries, err := audit.Read(f, audit.Filter{}, 0)
-	if err != nil || len(entries) != 5 {
+	if err != nil || len(entries) != 6 {
 		t.Fatalf("%d entries, %v", len(entries), err)
 	}
 	first := entries[0]

@@ -64,6 +64,7 @@ Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the rele
 | `fons sql --on <name> "<query>"` | Run inside a remote source (Redshift, Trino, Presto, Snowflake, Spark), in its own SQL |
 | `fons pull "<query or source.table>" -o out.parquet [--on <name>]` | Save a whole result to `.parquet`, `.csv` or `.json` |
 | `fons mcp [--max-rows N] [--timeout 60s] [--no-mask]` | Serve read-only tools to an AI agent over MCP (stdio) |
+| `fons catalog [<name>...] [--schema S] [--json]` | Which tables each source holds (names only, a policy's denied tables left out), for arche and other tools |
 | `fons log [--source S] [--since 24h] [--refused] [--json]` | What was read, by whom (CLI or which MCP client), and what was refused |
 
 Every command that queries, `fons mcp` included, takes `--memory` (default `1GB`, or `$FONS_MEMORY`)
