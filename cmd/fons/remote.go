@@ -121,6 +121,9 @@ func sqlRemote(ctx context.Context, src config.Entry, query string, opts output.
 		return err
 	}
 	defer c.Close()
+	if opts.MaxRows > 0 {
+		c.MaxRows = opts.MaxRows + 1 // one more, to tell that the result was cut
+	}
 	rows, err := c.Query(ctx, query)
 	if err != nil {
 		return remoteFail(src, err)

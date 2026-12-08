@@ -19,6 +19,8 @@ func TestDetectKind(t *testing.T) {
 		"https://x.org/a.parquet":  KindFiles,
 		"./orders.jsonl.gz":        KindFiles,
 		"./book.xlsx":              KindFiles,
+		"spark://host:15002/sales": KindSpark,
+		"sc://host:15002":          KindSpark,
 	}
 	for loc, want := range cases {
 		got, err := DetectKind(loc)

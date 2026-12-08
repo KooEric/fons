@@ -16,6 +16,7 @@ type Table struct {
 	Name    string
 
 	snowflake bool // Snowflake folds unquoted names to upper case, so plain names stay unquoted
+	spark     bool // Spark quotes with backticks
 }
 
 // Ref is the table as a quoted SQL name, with the catalog when one was given.
@@ -24,11 +25,17 @@ func (t Table) Ref() string {
 	if t.snowflake {
 		q = sfIdent
 	}
+	if t.spark {
+		q = backtick
+	}
 	parts := []string{}
 	if t.Catalog != "" {
 		parts = append(parts, q(t.Catalog))
 	}
-	return strings.Join(append(parts, q(t.Schema), q(t.Name)), ".")
+	if t.Schema != "" {
+		parts = append(parts, q(t.Schema))
+	}
+	return strings.Join(append(parts, q(t.Name)), ".")
 }
 
 // ParseTable reads the parts after the source name: table, schema.table, or for
@@ -40,13 +47,17 @@ func (c *Conn) ParseTable(parts []string) (Table, error) {
 		t.Name = parts[0]
 	case len(parts) == 2:
 		t.Schema, t.Name = parts[0], parts[1]
-	case len(parts) == 3 && c.Kind != config.KindRedshift: // catalog, or database for Snowflake
+	case len(parts) == 3 && c.Kind != config.KindRedshift && c.Kind != config.KindSpark: // catalog, or database for Snowflake
 		t.Catalog, t.Schema, t.Name = parts[0], parts[1], parts[2]
 	default:
 		return Table{}, fmt.Errorf("name a table as %s.<schema>.<table>", c.Name)
 	}
-	if t.Schema == "" {
+	if t.Schema == "" && c.Kind != config.KindSpark {
 		return Table{}, fmt.Errorf("%s has no default schema in its URL; name the table as %s.<schema>.<table>", c.Name, c.Name)
+	}
+	if c.Kind == config.KindSpark {
+		t.spark = true
+		return t, nil
 	}
 	if c.Kind == config.KindSnowflake {
 		if t.Catalog == "" {
@@ -76,6 +87,15 @@ WHERE table_schema NOT IN ('pg_catalog', 'information_schema', 'pg_internal', 'p
 	if catalog == "" {
 		catalog = c.Catalog
 	}
+	if c.Kind == config.KindSpark {
+		if schema == "" {
+			schema = c.Schema
+		}
+		if schema == "" {
+			return "SHOW TABLES", nil
+		}
+		return "SHOW TABLES IN " + backtick(schema), nil
+	}
 	if c.Kind == config.KindSnowflake {
 		if catalog == "" {
 			return "", fmt.Errorf("%s has no database in its URL: add one, for example snowflake://me@account/analytics, or run fons tables %s.<database>.<schema>", c.Name, c.Name)
@@ -102,6 +122,9 @@ WHERE table_schema <> 'information_schema'`, ident(catalog))
 
 // ColumnsSQL lists a table's columns in order.
 func (c *Conn) ColumnsSQL(t Table) string {
+	if c.Kind == config.KindSpark {
+		return "DESCRIBE TABLE " + t.Ref()
+	}
 	if c.Kind == config.KindSnowflake {
 		return fmt.Sprintf(`SELECT column_name, data_type, is_nullable AS nullable
 FROM %s.information_schema.columns WHERE table_schema = UPPER(%s) AND table_name = UPPER(%s) ORDER BY ordinal_position`,
@@ -124,6 +147,8 @@ func (c *Conn) Run(ctx context.Context, q string) (*Rows, error) { return c.quer
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+func backtick(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }
 
 var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*$`)
 

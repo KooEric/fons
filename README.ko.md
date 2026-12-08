@@ -15,11 +15,12 @@ fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id
 - 데이터베이스는 읽기 전용으로 붙고, 개인정보·비밀로 보이는 컬럼은 `•••`로 가려지며, 출력은 기본 1,000행에서 멈춥니다.
 - 비밀번호는 설정 파일에 쓰지 않습니다. `${VAR}`로 적으면 쓸 때 환경 변수에서 읽습니다.
 - 쿼리에 이름이 나온 소스에만 연결합니다.
-- **Redshift, Trino, Presto(그리고 이들을 통한 Hive)**는 쿼리를 그 엔진 안에서 실행하고 결과만 받아옵니다. 읽기 전용 한 문장만 허용하고 `READ ONLY` 트랜잭션 안에서 돌리므로 서버도 쓰기를 거부합니다.
+- **Redshift, Trino, Presto(그리고 이들을 통한 Hive), Snowflake, Spark**는 쿼리를 그 엔진 안에서 실행하고 결과만 받아옵니다. 읽기 전용 한 문장만 허용하고, `READ ONLY` 트랜잭션이 있는 엔진에서는 그 안에서 돌리므로 서버도 쓰기를 거부합니다. Snowflake와 Spark에는 읽기 전용 트랜잭션이 없으니 읽기 전용 역할이나 토큰으로 연결하세요. 이 둘은 fons 옆에 함께 설치되는 플러그인(`fons-snowflake`, `fons-spark`)으로 연결합니다.
 
 ```bash
 fons add wh   'redshift://me:${RS_PASSWORD}@cluster.xxx.ap-northeast-2.redshift.amazonaws.com:5439/dev'
 fons add hive 'trino://me:${TRINO_PASSWORD}@trino.internal/hive/default'
+fons add lake 'spark://spark-connect.internal:15002/sales?token=${SPARK_TOKEN}'
 fons sql  --on hive "select dt, count(*) from events group by 1"
 fons pull --on wh "select * from sales.orders" -o orders.parquet
 ```

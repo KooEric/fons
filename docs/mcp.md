@@ -34,10 +34,10 @@ and then locks it:
 - **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
   from every error message.
 
-**Redshift, Trino, Presto and Snowflake** sources are not attached to DuckDB: `query` with
+**Redshift, Trino, Presto, Snowflake and Spark** sources are not attached to DuckDB: `query` with
 `source=<name>` sends the SQL to that engine. The same rules hold: one read-only statement
 (writing keywords anywhere, `EXPLAIN ANALYZE`, `SELECT ... INTO` are refused before sending),
-a `READ ONLY` transaction so the server refuses writes as well (Snowflake has none: use a read-only role), masking, the row cap and the
+a `READ ONLY` transaction so the server refuses writes as well (Snowflake and Spark have none: use a read-only role or token), masking, the row cap and the
 timeout, which cancels the remote query.
 
 Calls run one at a time, so memory stays bounded: the server idles at about 30 MB and a
