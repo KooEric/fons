@@ -32,8 +32,9 @@ const (
 // Entry is one line of the record.
 type Entry struct {
 	Time    time.Time `json:"time"`
-	Surface string    `json:"surface"`          // cli or mcp
+	Surface string    `json:"surface"`          // cli, mcp (stdio) or mcp-http
 	Client  string    `json:"client,omitempty"` // the MCP client's name and version
+	User    string    `json:"user,omitempty"`   // who signed in, on a remote server
 	Command string    `json:"command"`          // sql, peek, pull, tables; or the MCP tool
 	Sources []string  `json:"sources,omitempty"`
 	Target  string    `json:"target,omitempty"` // the table of peek, describe or tables
@@ -134,6 +135,7 @@ type Filter struct {
 	Since   time.Time
 	Outcome string
 	Surface string
+	User    string
 }
 
 func (f Filter) match(e Entry) bool {
@@ -144,6 +146,9 @@ func (f Filter) match(e Entry) bool {
 		return false
 	}
 	if f.Surface != "" && e.Surface != f.Surface {
+		return false
+	}
+	if f.User != "" && !strings.EqualFold(e.User, f.User) {
 		return false
 	}
 	if f.Source != "" {

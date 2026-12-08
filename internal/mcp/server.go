@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/KooEric/fons/internal/audit"
+	"github.com/KooEric/fons/internal/auth"
 	"github.com/KooEric/fons/internal/config"
 	"github.com/KooEric/fons/internal/engine"
 	"github.com/KooEric/fons/internal/guard"
@@ -37,14 +38,24 @@ type Options struct {
 	Timeout     time.Duration
 	MaxRows     int  // hard cap on rows returned by one call
 	NoMask      bool // show sensitive columns (the person chose this with --no-mask)
+	// GlobalOnly serves only the global sources.yaml, never a project file in the
+	// folder the server was started in (the HTTP server sets it).
+	GlobalOnly bool
+}
+
+// clientSession is one connected client: its name and, over HTTP, who signed in.
+type clientSession struct {
+	client  string
+	id      *auth.Identity // nil on stdio: the person who started fons
+	surface string
 }
 
 // Server answers MCP requests.
 type Server struct {
-	opt    Options
-	mu     sync.Mutex // one DuckDB at a time keeps memory bounded
-	client string     // the client's name and version from initialize, for the audit record
-	Warn   io.Writer  // where a failed audit write is reported (stderr); nil to stay quiet
+	opt   Options
+	mu    sync.Mutex    // one DuckDB at a time keeps memory bounded
+	stdio clientSession // the one client of Serve
+	Warn  io.Writer     // where a failed audit write is reported (stderr); nil to stay quiet
 }
 
 // New returns a server with defaults filled in.
@@ -58,7 +69,7 @@ func New(o Options) *Server {
 	if o.MemoryLimit == "" {
 		o.MemoryLimit = "1GB"
 	}
-	return &Server{opt: o}
+	return &Server{opt: o, stdio: clientSession{surface: "mcp"}}
 }
 
 type request struct {
@@ -97,7 +108,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			}
 			continue
 		}
-		result, rerr := s.handle(ctx, req)
+		result, rerr := s.handle(ctx, &s.stdio, req)
 		if len(req.ID) == 0 { // a notification gets no reply
 			continue
 		}
@@ -112,7 +123,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	return sc.Err()
 }
 
-func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
+func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -123,7 +134,7 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 			} `json:"clientInfo"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
-		s.client = strings.TrimSpace(p.ClientInfo.Name + " " + p.ClientInfo.Version)
+		sess.client = strings.TrimSpace(p.ClientInfo.Name + " " + p.ClientInfo.Version)
 		v := protocolVersions[0]
 		for _, known := range protocolVersions {
 			if p.ProtocolVersion == known {
@@ -154,7 +165,7 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, &rpcError{-32602, "invalid params"}
 		}
-		return s.call(ctx, p.Name, p.Arguments), nil
+		return s.call(ctx, sess, p.Name, p.Arguments), nil
 	}
 	if strings.HasPrefix(req.Method, "notifications/") {
 		return nil, nil
@@ -202,16 +213,23 @@ func tools() []map[string]any {
 }
 
 // call runs one tool and always returns a CallToolResult; failures set isError.
-func (s *Server) call(ctx context.Context, name string, args map[string]any) map[string]any {
+func (s *Server) call(ctx context.Context, sess *clientSession, name string, args map[string]any) map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, s.opt.Timeout)
 	defer cancel()
-	all, err := config.LoadAll()
+	load := config.LoadAll
+	if s.opt.GlobalOnly {
+		load = config.LoadGlobal
+	}
+	every, err := load()
 	if err != nil {
 		return failure(err, nil)
 	}
-	trail := s.trail(name, args, all)
+	// A signed-in person sees only the sources server.yaml gives them: the others do not
+	// exist for this call, so they can be neither listed nor attached.
+	all := sess.id.Filter(every)
+	trail := s.trail(sess, name, args, all)
 	start := time.Now()
 	var v any
 	defer func() {
@@ -225,7 +243,7 @@ func (s *Server) call(ctx context.Context, name string, args map[string]any) map
 			}
 		}
 		var secrets []string
-		for _, e := range all {
+		for _, e := range every {
 			secrets = append(secrets, config.SecretValues(e.URL)...)
 		}
 		if aerr := audit.Finish(trail, start, err, secrets); aerr != nil && s.Warn != nil {
@@ -249,11 +267,11 @@ func (s *Server) call(ctx context.Context, name string, args map[string]any) map
 		err = fmt.Errorf("unknown tool %q", name)
 	}
 	if err != nil {
-		return failure(err, all)
+		return failure(err, every)
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return failure(err, all)
+		return failure(err, every)
 	}
 	return map[string]any{"content": []map[string]any{{"type": "text", "text": string(b)}}}
 }
@@ -576,8 +594,11 @@ func argInt(args map[string]any, k string, d int) int {
 func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }
 
 // trail starts the audit entry of one tool call; list_sources reads no data and is not recorded.
-func (s *Server) trail(name string, args map[string]any, all []config.Entry) audit.Entry {
-	e := audit.Entry{Surface: "mcp", Client: s.client, Command: name}
+func (s *Server) trail(sess *clientSession, name string, args map[string]any, all []config.Entry) audit.Entry {
+	e := audit.Entry{Surface: sess.surface, Client: sess.client, Command: name}
+	if sess.id != nil {
+		e.User = sess.id.Subject
+	}
 	switch name {
 	case "list_tables":
 		e.Sources = []string{argString(args, "source")}

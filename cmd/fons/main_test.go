@@ -306,3 +306,58 @@ func TestCatalog(t *testing.T) {
 		t.Error("unknown source")
 	}
 }
+
+func TestSQLAndPullRunOneSelectOnly(t *testing.T) {
+	f := newFons(t)
+	f.write("a.csv", "x\n1\n2\n")
+	f.ok("add", "a", "a.csv")
+	for _, q := range []string{
+		"select 1; select 2",
+		"create table t as select 1",
+		"copy (select 1) to 'out.csv'",
+		"attach 'other.duckdb'",
+		"install httpfs",
+	} {
+		if code, _, _ := f.run("sql", q); code == 0 {
+			t.Errorf("fons sql %q ran", q)
+		}
+	}
+	if code, _, _ := f.run("pull", "select * from a) to 'evil.csv'; copy (select 1", "-o", "out.csv"); code == 0 {
+		t.Error("pull ran a second statement")
+	}
+	if _, err := os.Stat("evil.csv"); err == nil {
+		t.Error("pull wrote evil.csv")
+	}
+	if out := f.ok("sql", "select sum(x) s from a"); !strings.Contains(out, "3") {
+		t.Error(out)
+	}
+	f.ok("sql", "select * from 'a.csv'") // a plain file path still reads
+	f.ok("pull", "a", "-o", "a.parquet")
+}
+
+func TestProjectSecretsNeedTrustCLI(t *testing.T) {
+	f := newFons(t)
+	t.Setenv("FONS_T_PW", "hunter22")
+	if err := os.MkdirAll(".fons", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.write(".fons/sources.yaml", "version: 1\nsources:\n  wh: {kind: postgres, url: 'postgres://me:${FONS_T_PW}@127.0.0.1:1/x'}\n")
+	code, _, errs := f.run("test", "wh")
+	if code == 0 || !strings.Contains(errs, "fons trust") {
+		t.Fatalf("untrusted: %d %s", code, errs)
+	}
+	out := f.ok("trust")
+	if !strings.Contains(out, "postgres://127.0.0.1:1") {
+		t.Errorf("trust should show where secrets go: %s", out)
+	}
+	if _, _, errs := f.run("test", "wh"); strings.Contains(errs, "fons trust") {
+		t.Errorf("still untrusted after fons trust: %s", errs)
+	}
+	f.ok("trust", "--revoke")
+	// fons add --project with ${VAR} trusts the file it wrote itself.
+	f.write(".fons/sources.yaml", "version: 1\nsources: {}\n")
+	f.ok("add", "pg", "postgres://me:${FONS_T_PW}@127.0.0.1:1/x", "--project")
+	if _, _, errs := f.run("test", "pg"); strings.Contains(errs, "fons trust") {
+		t.Errorf("own entry not trusted: %s", errs)
+	}
+}

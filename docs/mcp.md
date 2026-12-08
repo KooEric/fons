@@ -4,6 +4,9 @@
 [Model Context Protocol](https://modelcontextprotocol.io) on stdio. It is the same binary;
 there is nothing else to install.
 
+To reach it from other machines, with sign-in and per-person sources, see
+[remote-mcp.md](remote-mcp.md) (`fons mcp --http`).
+
 ## Tools
 
 | Tool | Arguments | Returns |

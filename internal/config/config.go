@@ -70,6 +70,10 @@ type Entry struct {
 	Name  string
 	Scope Scope
 	Source
+	// Untrusted marks a project source whose ${VAR} references may not be expanded:
+	// the project file was not trusted with `fons trust`, and the source is not the
+	// same as a global one.
+	Untrusted bool
 }
 
 // GlobalPath is ~/.config/fons/sources.yaml, or $FONS_HOME/sources.yaml when set.
@@ -157,6 +161,7 @@ func LoadAll() ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	trusted := len(p.Sources) == 0 || IsTrusted(ProjectPath())
 	byName := map[string]Entry{}
 	for n, s := range g.Sources {
 		byName[n] = Entry{Name: n, Scope: Global, Source: s}
@@ -164,14 +169,35 @@ func LoadAll() ([]Entry, error) {
 	for n, s := range p.Sources {
 		// A project file sits in a repository anyone (or an agent) can write to, so it may
 		// replace where a source points but never loosen the policy the person set globally.
-		if g, ok := byName[n]; ok && g.Policy != nil {
+		g, inGlobal := byName[n]
+		if inGlobal && g.Policy != nil {
 			s.Policy = Tighter(g.Policy, s.Policy)
 		}
-		byName[n] = Entry{Name: n, Scope: Project, Source: s}
+		same := inGlobal && g.URL == s.URL
+		byName[n] = Entry{Name: n, Scope: Project, Source: s, Untrusted: !trusted && !same && UsesEnv(s.URL)}
 	}
 	out := make([]Entry, 0, len(byName))
 	for _, e := range byName {
 		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// LoadGlobal returns only the sources of the global file, for a server that others reach:
+// what it offers must not depend on the folder it was started in.
+func LoadGlobal() ([]Entry, error) {
+	gp, err := GlobalPath()
+	if err != nil {
+		return nil, err
+	}
+	g, err := Read(gp)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(g.Sources))
+	for n, s := range g.Sources {
+		out = append(out, Entry{Name: n, Scope: Global, Source: s})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

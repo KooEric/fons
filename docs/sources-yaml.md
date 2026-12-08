@@ -115,6 +115,15 @@ write to. When it names a source the global file also names with a `policy`, the
 stays: the project's `deny` and `mask` add to it, the smaller `max_rows` and `max_scan_rows`
 win, and the global `allow` list is kept.
 
+The same file could point a source at a host of its choosing while keeping your `${VAR}`, and
+fons would send that host your secret. So a project source that uses `${VAR}` works only after
+you read the file and run `fons trust` in that folder; fons records the file's SHA-256 in
+`trusted.yaml` next to the global file, and any change needs `fons trust` again (`--revoke`
+forgets it). `fons trust` lists which host each secret goes to. Needing no trust: a project source
+without `${VAR}`, one with exactly the same URL as the global source of that name, and an entry
+you just wrote with `fons add --project` into a file that was already trusted (or had no other
+`${VAR}` entries).
+
 de-arsenal (from the release after 1.1.0) refuses a source whose policy has `allow`, `deny` or
 `mask`, since it connects to the database itself and cannot keep those rules.
 

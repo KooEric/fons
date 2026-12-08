@@ -75,7 +75,7 @@ func (e *Engine) Attach(ctx context.Context, src config.Entry) error {
 
 // AttachSQL builds the statement that exposes one source. Environment references are expanded here, at use time.
 func AttachSQL(src config.Entry) (string, error) {
-	loc, err := config.Expand(src.URL)
+	loc, err := config.ExpandEntry(src)
 	if err != nil {
 		return "", fmt.Errorf("source %s: %w", src.Name, err)
 	}
@@ -169,7 +169,7 @@ func (e *Engine) Lockdown(ctx context.Context, sources []config.Entry) error {
 		if s.Kind != config.KindFiles || !e.attached[s.Name] {
 			continue
 		}
-		loc, err := config.Expand(s.URL)
+		loc, err := config.ExpandEntry(s)
 		if err != nil {
 			return err
 		}
