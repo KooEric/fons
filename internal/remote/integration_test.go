@@ -17,6 +17,11 @@ import (
 //	FONS_IT_REDSHIFT  redshift://user:${PW}@host:5439/db?sslmode=disable (a Postgres works)
 //	FONS_IT_TRINO     trino+http://user@localhost:8080/tpch/tiny
 //	FONS_IT_PRESTO    presto+http://user@localhost:8081/tpch/tiny
+//	FONS_IT_SPARK     spark://localhost:15002/sales (needs fons-spark in FONS_PLUGIN_DIR
+//	                  and a sales.people table)
+//
+// Spark has no read-only transaction: the write below is refused by the statement check
+// that fons-spark runs again on its own side.
 //
 // The Postgres stand-in for Redshift needs the svv_tables and svv_columns views and a
 // sales.orders table; see .github/workflows/ci.yml.
@@ -43,6 +48,7 @@ var liveCases = []liveCase{
 	{config.KindRedshift, "FONS_IT_REDSHIFT", "sales.orders", "CREATE TABLE fons_should_fail AS SELECT 1 AS a"},
 	{config.KindTrino, "FONS_IT_TRINO", "customer", "CREATE TABLE memory.default.fons_should_fail AS SELECT 1 AS a"},
 	{config.KindPresto, "FONS_IT_PRESTO", "customer", "CREATE TABLE memory.default.fons_should_fail AS SELECT 1 AS a"},
+	{config.KindSpark, "FONS_IT_SPARK", "people", "CREATE TABLE fons_should_fail AS SELECT 1 AS a"},
 }
 
 func TestLive(t *testing.T) {

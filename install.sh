@@ -37,5 +37,8 @@ curl -fsSL "$base/checksums.txt" -o "$tmp/checksums.txt"
 )
 mkdir -p "$dir"
 install -m 0755 "$tmp/$name/fons" "$dir/fons"
+for plugin in "$tmp/$name"/fons-*; do
+  [ -f "$plugin" ] && install -m 0755 "$plugin" "$dir/$(basename "$plugin")"
+done
 echo "installed fons $version to $dir/fons"
 case ":$PATH:" in *":$dir:"*) ;; *) echo "add $dir to your PATH" ;; esac

@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/KooEric/fons/internal/config"
@@ -13,15 +14,28 @@ type Table struct {
 	Catalog string // Trino and Presto only
 	Schema  string
 	Name    string
+
+	snowflake bool // Snowflake folds unquoted names to upper case, so plain names stay unquoted
+	spark     bool // Spark quotes with backticks
 }
 
 // Ref is the table as a quoted SQL name, with the catalog when one was given.
 func (t Table) Ref() string {
+	q := ident
+	if t.snowflake {
+		q = sfIdent
+	}
+	if t.spark {
+		q = backtick
+	}
 	parts := []string{}
 	if t.Catalog != "" {
-		parts = append(parts, ident(t.Catalog))
+		parts = append(parts, q(t.Catalog))
 	}
-	return strings.Join(append(parts, ident(t.Schema), ident(t.Name)), ".")
+	if t.Schema != "" {
+		parts = append(parts, q(t.Schema))
+	}
+	return strings.Join(append(parts, q(t.Name)), ".")
 }
 
 // ParseTable reads the parts after the source name: table, schema.table, or for
@@ -33,13 +47,24 @@ func (c *Conn) ParseTable(parts []string) (Table, error) {
 		t.Name = parts[0]
 	case len(parts) == 2:
 		t.Schema, t.Name = parts[0], parts[1]
-	case len(parts) == 3 && c.Kind != config.KindRedshift:
+	case len(parts) == 3 && c.Kind != config.KindRedshift && c.Kind != config.KindSpark: // catalog, or database for Snowflake
 		t.Catalog, t.Schema, t.Name = parts[0], parts[1], parts[2]
 	default:
 		return Table{}, fmt.Errorf("name a table as %s.<schema>.<table>", c.Name)
 	}
-	if t.Schema == "" {
+	if t.Schema == "" && c.Kind != config.KindSpark {
 		return Table{}, fmt.Errorf("%s has no default schema in its URL; name the table as %s.<schema>.<table>", c.Name, c.Name)
+	}
+	if c.Kind == config.KindSpark {
+		t.spark = true
+		return t, nil
+	}
+	if c.Kind == config.KindSnowflake {
+		if t.Catalog == "" {
+			return Table{}, fmt.Errorf("%s has no database in its URL; name the table as %s.<database>.<schema>.<table>", c.Name, c.Name)
+		}
+		t.snowflake = true
+		return t, nil
 	}
 	if c.Kind != config.KindRedshift && t.Catalog == "" {
 		return Table{}, fmt.Errorf("%s has no catalog in its URL; name the table as %s.<catalog>.<schema>.<table> or add /hive to the URL", c.Name, c.Name)
@@ -62,6 +87,27 @@ WHERE table_schema NOT IN ('pg_catalog', 'information_schema', 'pg_internal', 'p
 	if catalog == "" {
 		catalog = c.Catalog
 	}
+	if c.Kind == config.KindSpark {
+		if schema == "" {
+			schema = c.Schema
+		}
+		if schema == "" {
+			return "SHOW TABLES", nil
+		}
+		return "SHOW TABLES IN " + backtick(schema), nil
+	}
+	if c.Kind == config.KindSnowflake {
+		if catalog == "" {
+			return "", fmt.Errorf("%s has no database in its URL: add one, for example snowflake://me@account/analytics, or run fons tables %s.<database>.<schema>", c.Name, c.Name)
+		}
+		q := fmt.Sprintf(`SELECT table_schema || '.' || table_name AS "table", table_type, row_count AS rows_estimate
+FROM %s.information_schema.tables
+WHERE table_schema <> 'INFORMATION_SCHEMA'`, sfIdent(catalog))
+		if schema != "" {
+			q += " AND table_schema = UPPER(" + quote(schema) + ")"
+		}
+		return q + " ORDER BY 1", nil
+	}
 	if catalog == "" {
 		return "", fmt.Errorf("%s has no catalog in its URL: add one, for example %s://me@host/hive, or run fons tables %s.<catalog>", c.Name, c.Kind, c.Name)
 	}
@@ -76,6 +122,14 @@ WHERE table_schema <> 'information_schema'`, ident(catalog))
 
 // ColumnsSQL lists a table's columns in order.
 func (c *Conn) ColumnsSQL(t Table) string {
+	if c.Kind == config.KindSpark {
+		return "DESCRIBE TABLE " + t.Ref()
+	}
+	if c.Kind == config.KindSnowflake {
+		return fmt.Sprintf(`SELECT column_name, data_type, is_nullable AS nullable
+FROM %s.information_schema.columns WHERE table_schema = UPPER(%s) AND table_name = UPPER(%s) ORDER BY ordinal_position`,
+			sfIdent(t.Catalog), quote(t.Schema), quote(t.Name))
+	}
 	from := "svv_columns"
 	if c.Kind != config.KindRedshift {
 		from = ident(t.Catalog) + ".information_schema.columns"
@@ -93,3 +147,15 @@ func (c *Conn) Run(ctx context.Context, q string) (*Rows, error) { return c.quer
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+func backtick(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }
+
+var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*$`)
+
+// sfIdent leaves a plain Snowflake name unquoted, so orders finds ORDERS, and quotes the rest.
+func sfIdent(s string) string {
+	if plainName.MatchString(s) {
+		return s
+	}
+	return ident(s)
+}

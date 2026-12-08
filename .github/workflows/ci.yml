@@ -76,3 +76,27 @@ jobs:
             done
           done
       - run: go test -count=1 -run 'Live|Remote' -v ./internal/remote/ ./internal/mcp/
+
+  spark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Spark Connect server with a sales.people table
+        run: |
+          docker run -d --name spark -p 15002:15002 -e SPARK_NO_DAEMONIZE=1 apache/spark:4.0.1 \
+            /opt/spark/sbin/start-connect-server.sh --conf spark.sql.catalogImplementation=hive
+          # spark-sql shares the server's Derby metastore; create the table before the server opens it.
+          docker exec spark /opt/spark/bin/spark-sql --conf spark.sql.catalogImplementation=hive -e "
+            create database sales;
+            create table sales.people(id int, name string, amt decimal(12,2), ts timestamp) using parquet;
+            insert into sales.people values (1,'a',1.50,timestamp'2024-01-01 00:00:00'),(2,'b',null,null);"
+          for i in $(seq 1 60); do (echo > /dev/tcp/localhost/15002) 2>/dev/null && break; sleep 2; done
+      - name: build the plugin
+        run: mkdir -p "$RUNNER_TEMP/plugins" && go build -o "$RUNNER_TEMP/plugins/fons-spark" ./cmd/fons-spark
+      - run: go test -count=1 -run Live -v ./internal/remote/
+        env:
+          FONS_PLUGIN_DIR: ${{ runner.temp }}/plugins
+          FONS_IT_SPARK: spark://localhost:15002/sales

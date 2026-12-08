@@ -3,7 +3,10 @@
 package sqltext
 
 import (
+	"errors"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -78,3 +81,36 @@ func Words(q string) []string {
 }
 
 var wordRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_$]*`)
+
+// ErrNotReadOnly is returned for anything but one read-only statement.
+var ErrNotReadOnly = errors.New("only one read-only statement (SELECT, WITH, SHOW, DESCRIBE or EXPLAIN) is allowed")
+
+var leading = []string{"select", "with", "show", "describe", "desc", "explain", "values", "table"}
+
+// Words that change data, schema or grants, or write files. Any of them outside quotes
+// and comments refuses the query, even inside a WITH, a subquery or EXPLAIN ANALYZE.
+// Transaction and session statements (BEGIN, SET, ...) are already refused because the
+// statement must start with a read-only keyword.
+var writes = []string{
+	"insert", "update", "delete", "merge", "upsert", "create", "drop", "alter", "truncate",
+	"rename", "grant", "revoke", "copy", "unload", "into", "call", "execute", "prepare",
+	"deallocate", "refresh", "vacuum", "analyze",
+}
+
+// CheckReadOnly accepts exactly one statement that starts with a read-only keyword and has
+// no writing keyword anywhere. The READ ONLY transaction is the second line of defence.
+func CheckReadOnly(q string) error {
+	if Count(q) != 1 {
+		return ErrNotReadOnly
+	}
+	words := Words(q)
+	if len(words) == 0 || !slices.Contains(leading, words[0]) {
+		return ErrNotReadOnly
+	}
+	for _, w := range words {
+		if slices.Contains(writes, w) {
+			return fmt.Errorf("%w (found %s)", ErrNotReadOnly, strings.ToUpper(w))
+		}
+	}
+	return nil
+}

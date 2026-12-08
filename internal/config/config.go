@@ -29,17 +29,19 @@ const (
 	KindDuckDB   = "duckdb"
 
 	// Remote kinds run each query inside the source, in its own SQL dialect.
-	KindRedshift = "redshift"
-	KindTrino    = "trino"  // Trino, and Hive or Iceberg tables through its catalogs
-	KindPresto   = "presto" // PrestoDB, and Hive tables through its catalogs
+	KindRedshift  = "redshift"
+	KindTrino     = "trino"     // Trino, and Hive or Iceberg tables through its catalogs
+	KindPresto    = "presto"    // PrestoDB, and Hive tables through its catalogs
+	KindSnowflake = "snowflake" // Snowflake, through the fons-snowflake plugin
+	KindSpark     = "spark"     // Spark (and Hive tables in its catalog), through Spark Connect
 )
 
 // Kinds lists every supported kind, for help text and validation.
-var Kinds = []string{KindFiles, KindPostgres, KindMySQL, KindSQLite, KindDuckDB, KindRedshift, KindTrino, KindPresto}
+var Kinds = []string{KindFiles, KindPostgres, KindMySQL, KindSQLite, KindDuckDB, KindRedshift, KindTrino, KindPresto, KindSnowflake, KindSpark}
 
 // IsRemote reports whether queries for this kind run inside the source rather than in fons.
 func IsRemote(kind string) bool {
-	return kind == KindRedshift || kind == KindTrino || kind == KindPresto
+	return kind == KindRedshift || kind == KindTrino || kind == KindPresto || kind == KindSnowflake || kind == KindSpark
 }
 
 // Source is one named entry in sources.yaml.
@@ -220,6 +222,10 @@ func DetectKind(loc string) (string, error) {
 		return KindTrino, nil
 	case strings.HasPrefix(l, "presto://"), strings.HasPrefix(l, "presto+http://"):
 		return KindPresto, nil
+	case strings.HasPrefix(l, "snowflake://"):
+		return KindSnowflake, nil
+	case strings.HasPrefix(l, "spark://"), strings.HasPrefix(l, "sc://"):
+		return KindSpark, nil
 	case strings.HasPrefix(l, "sqlite:"):
 		return KindSQLite, nil
 	case strings.HasSuffix(l, ".sqlite"), strings.HasSuffix(l, ".sqlite3"), strings.HasSuffix(l, ".db"):

@@ -43,13 +43,16 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
           go build -trimpath -ldflags "-s -w -X main.version=${{ steps.v.outputs.version }}" -o fons ./cmd/fons
+          # Driver plugins ship next to fons; fons finds them in its own folder.
+          go build -trimpath -ldflags "-s -w -X main.version=${{ steps.v.outputs.version }}" -o fons-snowflake ./cmd/fons-snowflake
+          go build -trimpath -ldflags "-s -w -X main.version=${{ steps.v.outputs.version }}" -o fons-spark ./cmd/fons-spark
           ./fons version
       - name: package
         id: pkg
         run: |
           name="fons_${{ steps.v.outputs.version }}_${{ matrix.goos }}_${{ matrix.goarch }}"
           mkdir "$name"
-          cp fons LICENSE README.md README.ko.md "$name"/
+          cp fons fons-snowflake fons-spark LICENSE README.md README.ko.md "$name"/
           tar -czf "$name.tar.gz" "$name"
           echo "file=$name.tar.gz" >> "$GITHUB_OUTPUT"
           scripts/mcpb.sh "${{ steps.v.outputs.version }}" "${{ matrix.goos }}" "${{ matrix.goarch }}" ./fons

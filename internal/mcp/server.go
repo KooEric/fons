@@ -127,7 +127,7 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 			"instructions": "fons gives read-only SQL access to the data sources the user registered. " +
 				"Start with list_sources, then list_tables or describe, then query. " +
 				"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
-				"and <source> for file sources. Redshift, Trino and Presto sources run the query themselves: " +
+				"and <source> for file sources. Redshift, Trino, Presto and Snowflake sources run the query themselves: " +
 				"pass source=<name> to query and write that engine's SQL with schema.table names " +
 				"(Hive tables are reached through a Trino or Presto source). " +
 				"Results are capped and sensitive columns are masked.",
@@ -167,7 +167,7 @@ func tools() []map[string]any {
 	ro := map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}
 	return []map[string]any{
 		{"name": "list_sources", "title": "List data sources",
-			"description": "List the data sources the user registered with fons: name, kind (postgres, mysql, sqlite, duckdb, files, redshift, trino, presto) and whether queries run remotely.",
+			"description": "List the data sources the user registered with fons: name, kind (postgres, mysql, sqlite, duckdb, files, redshift, trino, presto, snowflake) and whether queries run remotely.",
 			"inputSchema": obj(map[string]any{}), "annotations": ro},
 		{"name": "list_tables", "title": "List tables",
 			"description": "List the tables of a database source, or the columns of a file source. For redshift, trino and presto an optional schema narrows the list.",
@@ -180,12 +180,12 @@ func tools() []map[string]any {
 			"inputSchema": obj(map[string]any{"table": str("As in describe."), "rows": num("Rows to show, default 5, at most 50.")}, "table"), "annotations": ro},
 		{"name": "query", "title": "Run a read-only query",
 			"description": "Run one SELECT and return JSON rows. Without source it runs in DuckDB SQL across local, " +
-				"Postgres, MySQL, SQLite, DuckDB and file sources. With source set to a redshift, trino or presto source " +
+				"Postgres, MySQL, SQLite, DuckDB and file sources. With source set to a redshift, trino, presto or snowflake source " +
 				"it runs inside that engine, in its own SQL, in a read-only transaction. " +
 				"Anything but a single read-only statement is refused. Prefer aggregates; results are capped.",
 			"inputSchema": obj(map[string]any{
 				"sql":      str("One SELECT statement."),
-				"source":   str("Run inside this redshift, trino or presto source (omit for DuckDB SQL)."),
+				"source":   str("Run inside this redshift, trino, presto or snowflake source (omit for DuckDB SQL)."),
 				"max_rows": num("Rows to return, default 200."),
 			}, "sql"), "annotations": ro},
 	}
@@ -319,6 +319,9 @@ func (s *Server) remoteRows(ctx context.Context, src config.Entry, q string, use
 		return nil, err
 	}
 	defer c.Close()
+	if max > 0 {
+		c.MaxRows = max + 1 // one more, to tell that the result was cut
+	}
 	var rows *remote.Rows
 	if userSQL {
 		rows, err = c.Query(ctx, q)
