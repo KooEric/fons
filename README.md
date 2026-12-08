@@ -116,6 +116,16 @@ access beyond your sources, sensitive columns are masked and results are capped.
 claude mcp add fons -- /absolute/path/to/fons mcp
 ```
 
+Or install the Claude Code plugin, which adds the server and a short skill on how to use it
+(fons must be on your PATH):
+
+```
+/plugin install fons --marketplace KooEric/fons
+```
+
+Each release also ships `fons_<version>_<os>_<arch>.mcpb` bundles and a `server.json` for the
+[MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.KooEric/fons`).
+
 Setup for Claude Desktop, Cursor and others, and the full list of limits: [docs/mcp.md](docs/mcp.md).
 
 Planned next: Snowflake and Flight SQL (ADBC Go drivers), Spark (Spark Connect), BigQuery,

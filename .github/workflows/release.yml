@@ -8,7 +8,7 @@ on:
     tags: ["v*"]
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/release.yml", "scripts/brew-formula.sh"]
+    paths: [".github/workflows/release.yml", "scripts/*.sh"]
 
 permissions:
   contents: read
@@ -52,10 +52,13 @@ jobs:
           cp fons LICENSE README.md README.ko.md "$name"/
           tar -czf "$name.tar.gz" "$name"
           echo "file=$name.tar.gz" >> "$GITHUB_OUTPUT"
+          scripts/mcpb.sh "${{ steps.v.outputs.version }}" "${{ matrix.goos }}" "${{ matrix.goarch }}" ./fons
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.goos }}-${{ matrix.goarch }}
-          path: ${{ steps.pkg.outputs.file }}
+          path: |
+            ${{ steps.pkg.outputs.file }}
+            fons_*.mcpb
           if-no-files-found: error
 
   release:
@@ -71,7 +74,12 @@ jobs:
           merge-multiple: true
       - name: checksums
         working-directory: dist
-        run: sha256sum *.tar.gz > checksums.txt && cat checksums.txt
+        run: sha256sum *.tar.gz *.mcpb > checksums.txt && cat checksums.txt
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - name: server.json for the MCP Registry
+        run: src/scripts/server-json.sh "${GITHUB_REF_NAME#v}" dist/checksums.txt > dist/server.json
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,9 +88,6 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "fons ${GITHUB_REF_NAME}" \
             --generate-notes
-      - uses: actions/checkout@v4
-        with:
-          path: src
       # The tap is updated only once a token for KooEric/homebrew-fons is stored as the
       # repository secret HOMEBREW_TAP_TOKEN (fine-grained, contents: write on that repo).
       - name: update Homebrew tap
