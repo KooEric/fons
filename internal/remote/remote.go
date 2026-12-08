@@ -1,0 +1,286 @@
+// Package remote runs queries inside a warehouse or query engine, in its own SQL dialect:
+// Amazon Redshift, Trino and PrestoDB (and through them Hive, Iceberg and Delta tables).
+//
+// Nothing is copied into fons first. Every query must be one read-only statement, and it
+// runs inside a READ ONLY transaction, so the server refuses writes even if the statement
+// check missed one. Results stream back and stop at the caller's row limit.
+package remote
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+
+	_ "github.com/jackc/pgx/v5/stdlib"            // registers "pgx"
+	"github.com/prestodb/presto-go-client/presto" // registers "presto"
+	_ "github.com/trinodb/trino-go-client/trino"  // registers "trino"
+
+	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/sqltext"
+)
+
+// Conn is an open connection to one remote source.
+type Conn struct {
+	Name    string
+	Kind    string
+	Catalog string // Trino and Presto: the catalog named in the URL, such as hive
+	Schema  string // the schema named in the URL; public for Redshift
+	db      *sql.DB
+	tx      bool
+}
+
+// Target is how to reach a source with a Go database driver.
+type Target struct {
+	Driver  string
+	DSN     string
+	Catalog string
+	Schema  string
+	ReadTx  bool // run every query in a READ ONLY transaction
+}
+
+// Resolve turns a source's URL into a driver and DSN. Environment references are expanded here.
+//
+//	redshift://user:${PW}@host:5439/db[?sslmode=...]
+//	trino://user:${PW}@host[:443]/catalog[/schema]   (https; trino+http:// for plain http)
+//	presto://user:${PW}@host[:443]/catalog[/schema]  (https; presto+http:// for plain http)
+//
+// readonly_tx=false in the query string turns off the READ ONLY transaction, for a server
+// that refuses explicit transactions; the single read-only statement check still applies.
+func Resolve(src config.Entry) (Target, error) {
+	loc, err := config.Expand(src.URL)
+	if err != nil {
+		return Target{}, fmt.Errorf("source %s: %w", src.Name, err)
+	}
+	u, err := url.Parse(loc)
+	if err != nil {
+		return Target{}, fmt.Errorf("source %s: the URL does not parse; percent-encode special characters in the password", src.Name)
+	}
+	q := u.Query()
+	t := Target{ReadTx: true}
+	if v := q.Get("readonly_tx"); v != "" {
+		t.ReadTx = v != "false" && v != "0" && v != "off"
+		q.Del("readonly_tx")
+	}
+	switch src.Kind {
+	case config.KindRedshift:
+		if u.Scheme != "redshift" {
+			return Target{}, fmt.Errorf("source %s: a redshift URL starts with redshift://", src.Name)
+		}
+		if u.Port() == "" {
+			u.Host += ":5439"
+		}
+		if q.Get("sslmode") == "" {
+			q.Set("sslmode", "require")
+		}
+		// Redshift speaks an old Postgres protocol: the simple protocol avoids the
+		// prepared-statement and type-loading round trips it does not support well.
+		q.Set("default_query_exec_mode", "simple_protocol")
+		if q.Get("application_name") == "" {
+			q.Set("application_name", "fons")
+		}
+		u.Scheme = "postgres"
+		u.RawQuery = q.Encode()
+		t.Driver, t.DSN, t.Schema = "pgx", u.String(), "public"
+		return t, nil
+	case config.KindTrino, config.KindPresto:
+		scheme := "https"
+		switch u.Scheme {
+		case src.Kind:
+		case src.Kind + "+http":
+			scheme = "http"
+		case src.Kind + "+https":
+		default:
+			return Target{}, fmt.Errorf("source %s: a %s URL starts with %s:// (or %s+http:// without TLS)", src.Name, src.Kind, src.Kind, src.Kind)
+		}
+		if u.User == nil || u.User.Username() == "" {
+			return Target{}, fmt.Errorf("source %s: put a user name in the URL, for example %s://me@host/hive", src.Name, src.Kind)
+		}
+		if u.Port() == "" {
+			if scheme == "https" {
+				u.Host += ":443"
+			} else {
+				u.Host += ":8080"
+			}
+		}
+		path := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(path) > 0 && path[0] != "" {
+			t.Catalog = path[0]
+			q.Set("catalog", path[0])
+		}
+		if len(path) > 1 && path[1] != "" {
+			t.Schema = path[1]
+			q.Set("schema", path[1])
+		}
+		if len(path) > 2 {
+			return Target{}, fmt.Errorf("source %s: the URL path is /catalog/schema at most", src.Name)
+		}
+		if src.Kind == config.KindTrino && q.Get("source") == "" {
+			q.Set("source", "fons")
+		}
+		u.Scheme, u.Path, u.RawQuery = scheme, "", q.Encode()
+		t.Driver, t.DSN = src.Kind, u.String()
+		return t, nil
+	}
+	return Target{}, fmt.Errorf("source %s: %s is not a remote kind", src.Name, src.Kind)
+}
+
+// Open connects to a remote source. It does not run a query yet.
+func Open(src config.Entry) (*Conn, error) {
+	t, err := Resolve(src)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open(t.Driver, t.DSN)
+	if err != nil {
+		return nil, Redact(fmt.Errorf("source %s: %w", src.Name, err), src)
+	}
+	db.SetMaxOpenConns(1)
+	return &Conn{Name: src.Name, Kind: src.Kind, Catalog: t.Catalog, Schema: t.Schema, db: db, tx: t.ReadTx}, nil
+}
+
+// Close ends the connection.
+func (c *Conn) Close() error { return c.db.Close() }
+
+// Rows is a running query. Close it to end the query and its transaction.
+type Rows struct {
+	*sql.Rows
+	tx *sql.Tx
+}
+
+// Err is the error that ended the rows, if any. The Presto client ends every result with
+// its own EOF error carrying the query id; that is a normal end, not a failure.
+func (r *Rows) Err() error {
+	err := r.Rows.Err()
+	var eof *presto.EOF
+	if errors.As(err, &eof) {
+		return nil
+	}
+	return err
+}
+
+// Close stops reading and rolls back the read-only transaction.
+func (r *Rows) Close() error {
+	err := r.Rows.Close()
+	if r.tx != nil {
+		_ = r.tx.Rollback()
+	}
+	return err
+}
+
+// Query checks that q is one read-only statement and runs it inside the source.
+func (c *Conn) Query(ctx context.Context, q string) (*Rows, error) {
+	if err := CheckReadOnly(q); err != nil {
+		return nil, err
+	}
+	return c.query(ctx, q)
+}
+
+// query runs SQL that fons wrote itself (catalog lookups), still in a read-only transaction.
+func (c *Conn) query(ctx context.Context, q string) (*Rows, error) {
+	q = strings.TrimRight(strings.TrimSpace(q), ";")
+	if !c.tx {
+		rows, err := c.db.QueryContext(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		return &Rows{Rows: rows}, nil
+	}
+	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, q)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return &Rows{Rows: rows, tx: tx}, nil
+}
+
+// Ping runs SELECT 1 and returns the server's version when it can tell.
+func (c *Conn) Ping(ctx context.Context) (string, error) {
+	rows, err := c.query(ctx, "SELECT version()")
+	if err != nil {
+		// PrestoDB has no version() function on every release; fall back to a bare probe.
+		rows, err = c.query(ctx, "SELECT 1")
+		if err != nil {
+			return "", err
+		}
+	}
+	defer rows.Close()
+	var v any
+	if rows.Next() {
+		if err := rows.Scan(&v); err != nil {
+			return "", err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if s, ok := v.(string); ok {
+		return s, nil
+	}
+	return "", nil
+}
+
+// ErrNotReadOnly is returned for anything but one read-only statement.
+var ErrNotReadOnly = errors.New("only one read-only statement (SELECT, WITH, SHOW, DESCRIBE or EXPLAIN) is allowed")
+
+var leading = []string{"select", "with", "show", "describe", "desc", "explain", "values", "table"}
+
+// Words that change data, schema or grants, or write files. Any of them outside quotes
+// and comments refuses the query, even inside a WITH, a subquery or EXPLAIN ANALYZE.
+// Transaction and session statements (BEGIN, SET, ...) are already refused because the
+// statement must start with a read-only keyword.
+var writes = []string{
+	"insert", "update", "delete", "merge", "upsert", "create", "drop", "alter", "truncate",
+	"rename", "grant", "revoke", "copy", "unload", "into", "call", "execute", "prepare",
+	"deallocate", "refresh", "vacuum", "analyze",
+}
+
+// CheckReadOnly accepts exactly one statement that starts with a read-only keyword and has
+// no writing keyword anywhere. The READ ONLY transaction is the second line of defence.
+func CheckReadOnly(q string) error {
+	if sqltext.Count(q) != 1 {
+		return ErrNotReadOnly
+	}
+	words := sqltext.Words(q)
+	if len(words) == 0 || !slices.Contains(leading, words[0]) {
+		return ErrNotReadOnly
+	}
+	for _, w := range words {
+		if slices.Contains(writes, w) {
+			return fmt.Errorf("%w (found %s)", ErrNotReadOnly, strings.ToUpper(w))
+		}
+	}
+	return nil
+}
+
+// Redact hides the secrets a source's URL refers to in an error message.
+func Redact(err error, srcs ...config.Entry) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	changed := false
+	for _, s := range srcs {
+		for _, secret := range config.SecretValues(s.URL) {
+			if strings.Contains(msg, secret) {
+				msg = strings.ReplaceAll(msg, secret, "•••")
+				changed = true
+			}
+			if enc := url.QueryEscape(secret); enc != secret && strings.Contains(msg, enc) {
+				msg = strings.ReplaceAll(msg, enc, "•••")
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return err
+	}
+	return errors.New(msg)
+}

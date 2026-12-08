@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -102,15 +103,31 @@ func TestProjectWinsOverGlobal(t *testing.T) {
 	}
 }
 
-func TestReadRejectsUnknownVersionAndKind(t *testing.T) {
+func TestReadRejectsUnknownVersionAndMissingKind(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "s.yaml")
-	for _, body := range []string{"version: 2\nsources: {}\n", "version: 1\nsources:\n  x:\n    kind: oracle\n    url: y\n"} {
+	for _, body := range []string{"version: 2\nsources: {}\n", "version: 1\nsources:\n  x:\n    url: y\n"} {
 		if err := writeRaw(p, body); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Read(p); err == nil {
 			t.Errorf("must refuse:\n%s", body)
 		}
+	}
+}
+
+func TestUnknownKindIsReadNotFatal(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/sources.yaml"
+	body := "version: 1\nsources:\n  a:\n    kind: files\n    url: /x.csv\n  b:\n    kind: snowflake\n    url: snowflake://acct\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Read(path)
+	if err != nil {
+		t.Fatalf("a newer kind must not break the file: %v", err)
+	}
+	if f.Sources["b"].Kind != "snowflake" || KnownKind("snowflake") {
+		t.Fatalf("got %+v", f.Sources)
 	}
 }

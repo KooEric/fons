@@ -18,8 +18,8 @@ fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id
 
 ## Why
 
-- **Small.** `fons ls` peaks at 20 MB of memory and `fons sql "select 42"` at 54 MB. The
-  release binary is 76 MB (Linux amd64, stripped). CI fails if any of these passes its budget
+- **Small.** `fons ls` peaks at 30 MB of memory and `fons sql "select 42"` at 64 MB. The
+  release binary is 87 MB (Linux amd64, stripped). CI fails if any of these passes its budget
   (40 MB, 120 MB, 120 MB).
 - **Bounded.** Every query runs under a DuckDB memory limit, 1 GB by default (`--memory`);
   past it DuckDB spills to disk instead of taking the machine. A `count(distinct)` over
@@ -32,7 +32,7 @@ fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id
 
 ## Install
 
-Build from source for now (needs Go 1.24+ and a C compiler, since DuckDB is linked in):
+Build from source for now (needs Go 1.27+, or any recent Go that downloads it automatically, and a C compiler, since DuckDB is linked in):
 
 ```bash
 go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
@@ -56,10 +56,11 @@ Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the rele
 | `fons ls [--json]` | List sources, their kind, scope and location |
 | `fons rm <name> [--project]` | Remove a source |
 | `fons test <name>` | Connect and read a little. Exit 0 ok, 1 problem, 2 could not run |
-| `fons tables <name>` | Tables with row estimates, or a file's columns and types |
+| `fons tables <name>[.<schema>]` | Tables with row estimates, or a file's columns and types |
 | `fons peek <name>[.<schema>.<table>] [-n 5]` | A few rows, sensitive columns masked |
 | `fons sql "<query>" [--format table\|csv\|json] [--max-rows N] [--no-mask]` | Run SQL. `-` reads the query from stdin |
-| `fons pull "<query or source.table>" -o out.parquet` | Save a whole result to `.parquet`, `.csv` or `.json` |
+| `fons sql --on <name> "<query>"` | Run inside a Redshift, Trino or Presto source, in its own SQL |
+| `fons pull "<query or source.table>" -o out.parquet [--on <name>]` | Save a whole result to `.parquet`, `.csv` or `.json` |
 | `fons mcp [--max-rows N] [--timeout 60s] [--no-mask]` | Serve read-only tools to an AI agent over MCP (stdio) |
 
 Every command that queries takes `--memory` (default `1GB`, or `$FONS_MEMORY`) and `--threads`.
@@ -74,6 +75,32 @@ Every command that queries takes `--memory` (default `1GB`, or `$FONS_MEMORY`) a
 | `mysql://user:${VAR}@host/db` | `mysql` |
 | `./app.sqlite`, `./app.db` | `sqlite` |
 | `./local.duckdb` | `duckdb` |
+| `redshift://user:${VAR}@host:5439/db` | `redshift` (runs remotely) |
+| `trino://user:${VAR}@host/hive/default` (`trino+http://` without TLS) | `trino` (runs remotely; Hive, Iceberg, Delta via catalogs) |
+| `presto://user:${VAR}@host/hive/default` (`presto+http://` without TLS) | `presto` (runs remotely) |
+
+### Redshift, Trino, Presto and Hive
+
+These engines run the query themselves; fons sends it and streams the result back, so a
+billion-row table never comes to your laptop. Write the engine's own SQL and name tables
+without the source prefix:
+
+```bash
+fons add wh   'redshift://me:${RS_PASSWORD}@cluster.abc.ap-northeast-2.redshift.amazonaws.com:5439/dev'
+fons add hive 'trino://me:${TRINO_PASSWORD}@trino.internal/hive/default'
+fons test hive
+fons tables hive                 # tables in hive.default
+fons peek wh.sales.orders
+fons sql  --on hive "select dt, count(*) from events where dt >= '2026-12-01' group by 1"
+fons pull --on wh "select * from sales.orders where placed >= current_date - 7" -o orders.parquet
+```
+
+Each query must be one read-only statement (`SELECT`, `WITH`, `SHOW`, `DESCRIBE`, `EXPLAIN`;
+any `INSERT`, `INTO`, `CREATE`, `UNLOAD`, `EXPLAIN ANALYZE` ... is refused before it is sent),
+and it runs inside a `READ ONLY` transaction so the server refuses writes too. Use an account
+that is read-only on the server as well. Hive tables are reached through a Trino or Presto
+catalog; fons does not talk to HiveServer2 directly. `pull` writes Parquet with real types
+(integers, doubles, exact decimals, dates, timestamps).
 
 Sources are saved in `~/.config/fons/sources.yaml`; `.fons/sources.yaml` in a project wins over
 it. The format is public, so other tools can read the same sources:

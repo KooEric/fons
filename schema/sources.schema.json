@@ -15,7 +15,12 @@
         "required": ["kind", "url"],
         "additionalProperties": false,
         "properties": {
-          "kind": { "enum": ["files", "postgres", "mysql", "sqlite", "duckdb"] },
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_+-]*$",
+            "description": "Known kinds: files, postgres, mysql, sqlite, duckdb, redshift, trino, presto. Readers skip an unknown kind until that source is used.",
+            "examples": ["files", "postgres", "mysql", "sqlite", "duckdb", "redshift", "trino", "presto"]
+          },
           "url": {
             "type": "string",
             "description": "Location. Secrets appear only as ${VAR} references, read from the environment at use time."
