@@ -89,7 +89,11 @@ func tablesRemote(ctx context.Context, src config.Entry, parts []string, w io.Wr
 		return fail(exitProblem, "%s: %v", src.Name, remote.Redact(err, src))
 	}
 	defer rows.Close()
-	_, err = output.Print(w, rows, output.Options{Format: "table", NoMask: true})
+	listed, err := hideDeniedRows(rows, src, c.Catalog, c.Schema)
+	if err != nil {
+		return fail(exitProblem, "%s: %v", src.Name, remote.Redact(err, src))
+	}
+	_, err = output.Print(w, listed, output.Options{Format: "table", NoMask: true})
 	return err
 }
 

@@ -476,7 +476,11 @@ FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name
 		return fail(exitProblem, "%v", err)
 	}
 	defer rows.Close()
-	_, err = output.Print(w, rows, output.Options{Format: "table", NoMask: true})
+	listed, err := hideDeniedRows(rows, src, "", "")
+	if err != nil {
+		return fail(exitProblem, "%v", err)
+	}
+	_, err = output.Print(w, listed, output.Options{Format: "table", NoMask: true})
 	return err
 }
 

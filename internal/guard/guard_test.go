@@ -166,3 +166,29 @@ func TestPrestoEstimate(t *testing.T) {
 		t.Error("an unknown estimate should be refused")
 	}
 }
+
+// SHOW lists what the engine holds (every table of a schema, users, grants) without naming
+// a table fons can check, so a policy that limits tables refuses it, locally and remotely.
+func TestShowUnderTableLimits(t *testing.T) {
+	ctx := context.Background()
+	sf := src("sf", config.KindSnowflake, &config.Policy{Allow: []string{"TPCH_SF1.*"}, Deny: []string{"TPCH_SF1.SUPPLIER"}})
+	for _, q := range []string{"show tables", "SHOW users", "show grants", "show catalogs", "show supplier"} {
+		err := Remote(ctx, engine.ParseTables, q, sf, "SNOWFLAKE_SAMPLE_DATA", "TPCH_SF1")
+		if err == nil || !strings.Contains(err.Error(), "SHOW") {
+			t.Errorf("%s: got %v, want a SHOW refusal", q, err)
+		}
+	}
+	shop := src("shop", config.KindPostgres, &config.Policy{Deny: []string{"public.secrets"}})
+	if err := Local(ctx, engine.ParseTables, "SHOW TABLES", []config.Entry{shop}); err == nil {
+		t.Error("local SHOW TABLES under deny should be refused")
+	}
+	// DESCRIBE names its table, so it is checked like a read, not refused outright.
+	if err := Remote(ctx, engine.ParseTables, "describe table nation", sf, "SNOWFLAKE_SAMPLE_DATA", "TPCH_SF1"); err != nil {
+		t.Errorf("describe an allowed table: %v", err)
+	}
+	// A mask alone does not limit tables: SHOW output is still masked by column name.
+	masked := src("m", config.KindSnowflake, &config.Policy{Mask: []string{"email"}})
+	if err := Remote(ctx, engine.ParseTables, "show tables", masked, "DB", "S"); err != nil {
+		t.Errorf("mask-only policy: %v", err)
+	}
+}
