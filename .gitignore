@@ -1,0 +1,4 @@
+/bin/
+/dist/
+*.fons-tmp
+.fons/
