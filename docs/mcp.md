@@ -8,11 +8,11 @@ there is nothing else to install.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `list_sources` | none | name and kind of every source (never the URL or secrets) |
-| `list_tables` | `source` | tables with row estimates, or a file source's columns |
-| `describe` | `table` (`shop.public.orders`, or `sales` for files) | columns, types, nullability |
+| `list_sources` | none | name, kind and `remote` flag of every source (never the URL or secrets) |
+| `list_tables` | `source`, `schema` (optional, remote sources) | tables with row estimates, or a file source's columns |
+| `describe` | `table` (`shop.public.orders`, `hive.default.events`, or `sales` for files) | columns, types, nullability |
 | `peek` | `table`, `rows` (default 5, at most 50) | sample rows |
-| `query` | `sql`, `max_rows` (default 200) | `{columns, rows, row_count, truncated, masked_columns}` |
+| `query` | `sql`, `source` (for redshift/trino/presto), `max_rows` (default 200) | `{columns, rows, row_count, truncated, masked_columns}` |
 
 All five are marked read-only (`readOnlyHint`).
 
@@ -34,7 +34,13 @@ and then locks it:
 - **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
   from every error message.
 
-Calls run one at a time, so memory stays bounded: the server idles at about 20 MB and a
+**Redshift, Trino and Presto** sources are not attached to DuckDB: `query` with
+`source=<name>` sends the SQL to that engine. The same rules hold: one read-only statement
+(writing keywords anywhere, `EXPLAIN ANALYZE`, `SELECT ... INTO` are refused before sending),
+a `READ ONLY` transaction so the server refuses writes as well, masking, the row cap and the
+timeout, which cancels the remote query.
+
+Calls run one at a time, so memory stays bounded: the server idles at about 30 MB and a
 small query peaks around 75 MB (Linux amd64).
 
 ## Connect it

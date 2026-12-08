@@ -27,3 +27,52 @@ jobs:
         run: go test ./...
         env:
           FONS_BUDGET: "1"
+
+  # Redshift (a Postgres stands in for its wire protocol), Trino and PrestoDB, live.
+  remote:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fons
+          POSTGRES_PASSWORD: fons-ci-pw
+          POSTGRES_DB: dev
+        ports: ["5439:5432"]
+        options: --health-cmd "pg_isready -U fons" --health-interval 2s --health-retries 30
+      trino:
+        image: trinodb/trino:latest
+        ports: ["8080:8080"]
+      presto:
+        image: prestodb/presto:latest
+        ports: ["8081:8080"]
+    env:
+      RS_PW: fons-ci-pw
+      FONS_IT_REDSHIFT: redshift://fons:${RS_PW}@localhost:5439/dev?sslmode=disable
+      FONS_IT_TRINO: trino+http://ci@localhost:8080/tpch/tiny
+      FONS_IT_PRESTO: presto+http://ci@localhost:8081/tpch/tiny
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Redshift stand-in schema
+        env:
+          PGPASSWORD: fons-ci-pw
+        run: |
+          psql -h localhost -p 5439 -U fons -d dev -v ON_ERROR_STOP=1 <<'SQL'
+          create schema sales;
+          create table sales.orders(id int primary key, email text, amount numeric(12,2), placed date, ts timestamptz, ok boolean);
+          insert into sales.orders values (1,'a@x.com',10.50,'2024-01-02','2024-01-02 03:04:05+00',true),(2,'b@y.com',4.00,'2024-01-03',now(),false);
+          create view public.svv_tables as select table_schema::text, table_name::text, table_type::text from information_schema.tables;
+          create view public.svv_columns as select table_schema::text, table_name::text, column_name::text, data_type::text, is_nullable::text, ordinal_position from information_schema.columns;
+          SQL
+      - name: wait for Trino and Presto
+        run: |
+          for port in 8080 8081; do
+            for i in $(seq 1 90); do
+              curl -sf localhost:$port/v1/info | grep -q '"starting":false' && break
+              sleep 2
+            done
+          done
+      - run: go test -count=1 -run 'Live|Remote' -v ./internal/remote/ ./internal/mcp/

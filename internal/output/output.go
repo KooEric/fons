@@ -3,7 +3,6 @@ package output
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -37,9 +36,17 @@ type Result struct {
 	Masked    []string
 }
 
+// Rows is what Collect reads: *sql.Rows, or a driver's rows that fix up its end of results.
+type Rows interface {
+	Columns() ([]string, error)
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+}
+
 // Collect reads at most MaxRows rows (all when 0), masking sensitive columns unless NoMask.
 // It stops reading at the limit, so a huge result is never held in memory.
-func Collect(rows *sql.Rows, o Options) ([]string, [][]any, Result, error) {
+func Collect(rows Rows, o Options) ([]string, [][]any, Result, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, nil, Result{}, err
@@ -86,7 +93,7 @@ func Collect(rows *sql.Rows, o Options) ([]string, [][]any, Result, error) {
 }
 
 // Print writes rows in the chosen format, after Collect.
-func Print(w io.Writer, rows *sql.Rows, o Options) (Result, error) {
+func Print(w io.Writer, rows Rows, o Options) (Result, error) {
 	cols, data, res, err := Collect(rows, o)
 	if err != nil {
 		return res, err

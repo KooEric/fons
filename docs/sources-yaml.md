@@ -16,6 +16,12 @@ sources:
   lake:
     kind: files
     url: s3://my-bucket/events/
+  wh:
+    kind: redshift
+    url: redshift://me:${RS_PASSWORD}@cluster.abc.ap-northeast-2.redshift.amazonaws.com:5439/dev
+  hive:
+    kind: trino
+    url: trino://me:${TRINO_PASSWORD}@trino.internal/hive/default
 ```
 
 ## Where it lives
@@ -34,8 +40,11 @@ fons writes both files with mode `0600`.
 2. **Secrets are references.** `${VAR}` is replaced with the environment variable when the
    source is used, never when it is saved. An unset variable is an error, not an empty string.
    fons refuses to save a URL that holds a literal password.
-3. **Read-only.** Readers attach databases read-only.
-4. **Unknown `version` or `kind` is an error.** A reader never guesses.
+3. **Read-only.** Readers attach databases read-only, and run remote queries in a
+   `READ ONLY` transaction.
+4. **Unknown `version` is an error.** A reader never guesses the format.
+5. **Unknown `kind` is skipped until used.** A newer tool may add kinds. A reader keeps the
+   other sources working and reports the unknown kind only when that source is used.
 
 ## Kinds
 
@@ -46,5 +55,13 @@ fons writes both files with mode `0600`.
 | `mysql` | `mysql://user:${VAR}@host:port/db` | DuckDB `mysql` extension, `READ_ONLY` |
 | `sqlite` | a file path, or `sqlite:<path>` | DuckDB `sqlite` extension, `READ_ONLY` |
 | `duckdb` | a `.duckdb` file path | `ATTACH ... (READ_ONLY)` |
+| `redshift` | `redshift://user:${VAR}@host:5439/db`, optional `?sslmode=` (default `require`) | Postgres wire protocol (pgx, simple protocol); query runs inside Redshift |
+| `trino` | `trino://user:${VAR}@host[:443]/catalog[/schema]`; `trino+http://` without TLS (port 8080) | Trino client; query runs inside Trino. Hive, Iceberg and Delta tables are reached through its catalogs |
+| `presto` | `presto://user:${VAR}@host[:443]/catalog[/schema]`; `presto+http://` without TLS | PrestoDB client; query runs inside Presto |
 
-Later versions add kinds (`snowflake`, `bigquery`, `spark`, ...) without changing these.
+`redshift`, `trino` and `presto` are **remote kinds**: the query is written in that engine's
+SQL and runs there; only results come back. Each query must be one read-only statement and
+runs in a `READ ONLY` transaction. Add `readonly_tx=false` to the URL only for a server that
+refuses explicit transactions; the statement check still applies.
+
+Later versions add kinds (`snowflake`, `bigquery`, `spark`, ...) without changing these (see rule 5).

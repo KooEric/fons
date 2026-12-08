@@ -21,6 +21,7 @@ import (
 	"github.com/KooEric/fons/internal/config"
 	"github.com/KooEric/fons/internal/engine"
 	"github.com/KooEric/fons/internal/output"
+	"github.com/KooEric/fons/internal/remote"
 )
 
 // Protocol versions this server speaks; the first is preferred.
@@ -126,7 +127,10 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 			"instructions": "fons gives read-only SQL access to the data sources the user registered. " +
 				"Start with list_sources, then list_tables or describe, then query. " +
 				"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
-				"and <source> for file sources. Results are capped and sensitive columns are masked.",
+				"and <source> for file sources. Redshift, Trino and Presto sources run the query themselves: " +
+				"pass source=<name> to query and write that engine's SQL with schema.table names " +
+				"(Hive tables are reached through a Trino or Presto source). " +
+				"Results are capped and sensitive columns are masked.",
 		}, nil
 	case "ping":
 		return struct{}{}, nil
@@ -163,21 +167,27 @@ func tools() []map[string]any {
 	ro := map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}
 	return []map[string]any{
 		{"name": "list_sources", "title": "List data sources",
-			"description": "List the data sources the user registered with fons: name and kind (postgres, mysql, sqlite, duckdb, files).",
+			"description": "List the data sources the user registered with fons: name, kind (postgres, mysql, sqlite, duckdb, files, redshift, trino, presto) and whether queries run remotely.",
 			"inputSchema": obj(map[string]any{}), "annotations": ro},
 		{"name": "list_tables", "title": "List tables",
-			"description": "List the tables of a database source with row estimates, or the columns of a file source.",
-			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources.")}, "source"), "annotations": ro},
+			"description": "List the tables of a database source, or the columns of a file source. For redshift, trino and presto an optional schema narrows the list.",
+			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources.")}, "source"), "annotations": ro},
 		{"name": "describe", "title": "Describe a table",
-			"description": "Columns and types of a table: <source>.<schema>.<table> for a database, <source> for files.",
+			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files.",
 			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or sales for a file source.")}, "table"), "annotations": ro},
 		{"name": "peek", "title": "Show sample rows",
 			"description": "A few rows of a table, with sensitive columns masked.",
 			"inputSchema": obj(map[string]any{"table": str("As in describe."), "rows": num("Rows to show, default 5, at most 50.")}, "table"), "annotations": ro},
 		{"name": "query", "title": "Run a read-only query",
-			"description": "Run one SELECT in DuckDB SQL across any registered sources and return JSON rows. " +
-				"Anything but a single SELECT is refused. Prefer aggregates; results are capped.",
-			"inputSchema": obj(map[string]any{"sql": str("One SELECT statement."), "max_rows": num("Rows to return, default 200.")}, "sql"), "annotations": ro},
+			"description": "Run one SELECT and return JSON rows. Without source it runs in DuckDB SQL across local, " +
+				"Postgres, MySQL, SQLite, DuckDB and file sources. With source set to a redshift, trino or presto source " +
+				"it runs inside that engine, in its own SQL, in a read-only transaction. " +
+				"Anything but a single read-only statement is refused. Prefer aggregates; results are capped.",
+			"inputSchema": obj(map[string]any{
+				"sql":      str("One SELECT statement."),
+				"source":   str("Run inside this redshift, trino or presto source (omit for DuckDB SQL)."),
+				"max_rows": num("Rows to return, default 200."),
+			}, "sql"), "annotations": ro},
 	}
 }
 
@@ -196,7 +206,7 @@ func (s *Server) call(ctx context.Context, name string, args map[string]any) map
 	case "list_sources":
 		v, err = listSources(all)
 	case "list_tables":
-		v, err = s.listTables(ctx, all, argString(args, "source"))
+		v, err = s.listTables(ctx, all, argString(args, "source"), argString(args, "schema"))
 	case "describe":
 		v, err = s.describe(ctx, all, argString(args, "table"))
 	case "peek":
@@ -204,7 +214,7 @@ func (s *Server) call(ctx context.Context, name string, args map[string]any) map
 		v, err = s.peek(ctx, all, argString(args, "table"), n)
 	case "query":
 		n := clamp(argInt(args, "max_rows", 200), 1, s.opt.MaxRows)
-		v, err = s.query(ctx, all, argString(args, "sql"), n)
+		v, err = s.query(ctx, all, argString(args, "sql"), argString(args, "source"), n)
 	default:
 		err = fmt.Errorf("unknown tool %q", name)
 	}
@@ -234,12 +244,13 @@ func failure(err error, all []config.Entry) map[string]any {
 
 func listSources(all []config.Entry) (any, error) {
 	type src struct {
-		Name string `json:"name"`
-		Kind string `json:"kind"`
+		Name   string `json:"name"`
+		Kind   string `json:"kind"`
+		Remote bool   `json:"remote,omitempty"`
 	}
 	out := make([]src, 0, len(all))
 	for _, e := range all {
-		out = append(out, src{e.Name, e.Kind})
+		out = append(out, src{e.Name, e.Kind, config.IsRemote(e.Kind)})
 	}
 	return map[string]any{"sources": out}, nil
 }
@@ -278,6 +289,10 @@ func (s *Server) rows(ctx context.Context, e *engine.Engine, q string, max int) 
 		return nil, err
 	}
 	defer rows.Close()
+	return s.collect(rows, max)
+}
+
+func (s *Server) collect(rows output.Rows, max int) (map[string]any, error) {
 	cols, data, res, err := output.Collect(rows, output.Options{MaxRows: max, NoMask: s.opt.NoMask})
 	if err != nil {
 		return nil, err
@@ -297,10 +312,50 @@ func (s *Server) rows(ctx context.Context, e *engine.Engine, q string, max int) 
 	return m, nil
 }
 
-func (s *Server) listTables(ctx context.Context, all []config.Entry, name string) (any, error) {
+// remoteRows runs SQL inside a remote source; userSQL is checked as one read-only statement.
+func (s *Server) remoteRows(ctx context.Context, src config.Entry, q string, userSQL bool, max int) (map[string]any, error) {
+	c, err := remote.Open(src)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	var rows *remote.Rows
+	if userSQL {
+		rows, err = c.Query(ctx, q)
+	} else {
+		rows, err = c.Run(ctx, q)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return s.collect(rows, max)
+}
+
+func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schema string) (any, error) {
 	src, err := find(all, name)
 	if err != nil {
 		return nil, err
+	}
+	if config.IsRemote(src.Kind) {
+		c, err := remote.Open(src)
+		if err != nil {
+			return nil, err
+		}
+		defer c.Close()
+		if schema == "" && src.Kind != config.KindRedshift {
+			schema = c.Schema
+		}
+		q, err := c.TablesSQL("", schema)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := c.Run(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		return s.collect(rows, 10000)
 	}
 	e, err := s.open(ctx, []config.Entry{src})
 	if err != nil {
@@ -336,7 +391,33 @@ func (s *Server) target(ctx context.Context, all []config.Entry, table string) (
 	return e, strings.Join(quoted, "."), nil
 }
 
+// remoteTable resolves a table inside a remote source, or reports ok=false for a local one.
+func remoteTable(all []config.Entry, table string) (config.Entry, *remote.Conn, remote.Table, bool, error) {
+	parts := strings.Split(table, ".")
+	src, err := find(all, parts[0])
+	if err != nil || !config.IsRemote(src.Kind) {
+		return src, nil, remote.Table{}, false, nil
+	}
+	c, err := remote.Open(src)
+	if err != nil {
+		return src, nil, remote.Table{}, true, err
+	}
+	t, err := c.ParseTable(parts[1:])
+	if err != nil {
+		c.Close()
+		return src, nil, remote.Table{}, true, err
+	}
+	return src, c, t, true, nil
+}
+
 func (s *Server) describe(ctx context.Context, all []config.Entry, table string) (any, error) {
+	if src, c, t, ok, err := remoteTable(all, table); ok {
+		if err != nil {
+			return nil, err
+		}
+		c.Close()
+		return s.remoteRows(ctx, src, c.ColumnsSQL(t), false, 10000)
+	}
 	e, ref, err := s.target(ctx, all, table)
 	if err != nil {
 		return nil, err
@@ -346,6 +427,13 @@ func (s *Server) describe(ctx context.Context, all []config.Entry, table string)
 }
 
 func (s *Server) peek(ctx context.Context, all []config.Entry, table string, n int) (any, error) {
+	if src, c, t, ok, err := remoteTable(all, table); ok {
+		if err != nil {
+			return nil, err
+		}
+		c.Close()
+		return s.remoteRows(ctx, src, remote.PeekSQL(t, n), false, n)
+	}
 	e, ref, err := s.target(ctx, all, table)
 	if err != nil {
 		return nil, err
@@ -354,11 +442,26 @@ func (s *Server) peek(ctx context.Context, all []config.Entry, table string, n i
 	return s.rows(ctx, e, fmt.Sprintf("SELECT * FROM %s LIMIT %d", ref, n), n)
 }
 
-func (s *Server) query(ctx context.Context, all []config.Entry, q string, n int) (any, error) {
+func (s *Server) query(ctx context.Context, all []config.Entry, q, source string, n int) (any, error) {
 	if strings.TrimSpace(q) == "" {
 		return nil, errors.New("sql is empty")
 	}
-	e, err := s.open(ctx, engine.Referenced(q, all))
+	if source != "" {
+		src, err := find(all, source)
+		if err != nil {
+			return nil, err
+		}
+		if config.IsRemote(src.Kind) {
+			return s.remoteRows(ctx, src, q, true, n)
+		}
+	}
+	refs := engine.Referenced(q, all)
+	for _, r := range refs {
+		if config.IsRemote(r.Kind) {
+			return nil, fmt.Errorf("%s is a %s source: pass source=%q and write %s SQL with schema.table names (no %s. prefix)", r.Name, r.Kind, r.Name, r.Kind, r.Name)
+		}
+	}
+	e, err := s.open(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
