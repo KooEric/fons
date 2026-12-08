@@ -16,7 +16,7 @@ cat <<JSON
   "\$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.KooEric/fons",
   "title": "fons",
-  "description": "Read-only SQL over files, Postgres, MySQL, Redshift, Trino/Hive and more, from one binary.",
+  "description": "Read-only SQL over files, Postgres, MySQL, Redshift, Trino/Hive, Snowflake, Spark and more, from one binary.",
   "repository": {"url": "https://github.com/KooEric/fons", "source": "github"},
   "version": "$version",
   "packages": [

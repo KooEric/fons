@@ -38,11 +38,13 @@ Build from source for now (needs Go 1.27+, or any recent Go that downloads it au
 go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
 ```
 
-Or, once the first release is out, a prebuilt binary (Linux and macOS, amd64 and arm64):
+Or a prebuilt binary from the releases (Linux and macOS, amd64 and arm64):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh   # checks SHA-256
-brew install KooEric/fons/fons                                                     # Homebrew tap
+# or Homebrew (this repository is the tap)
+brew tap KooEric/fons https://github.com/KooEric/fons
+brew install KooEric/fons/fons
 ```
 
 Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the release

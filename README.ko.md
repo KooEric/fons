@@ -31,6 +31,15 @@ AI 에이전트에는 `fons mcp`로 읽기 전용 도구 다섯 개(`list_source
 claude mcp add fons -- /절대/경로/fons mcp
 ```
 
+설치 (Linux·macOS, amd64·arm64):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh   # SHA-256 확인
+# 또는 Homebrew (이 저장소가 곧 tap입니다)
+brew tap KooEric/fons https://github.com/KooEric/fons
+brew install KooEric/fons/fons
+```
+
 명령과 소스 종류는 [README.md](README.md), 설정 파일 규약은 [docs/sources-yaml.md](docs/sources-yaml.md)를 보세요.
 
 상태: 초기 프로토타입. 파일과 로컬 쿼리, 그리고 Redshift(Postgres로 대신)·Trino·Presto는 CI에서 실제 서버 컨테이너로 테스트합니다. 실제 Redshift 클러스터와 Hive 카탈로그는 아직 검증 전입니다. Postgres·MySQL·SQLite는 처음 쓸 때 내려받는 DuckDB 확장을 거칩니다.

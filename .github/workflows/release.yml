@@ -81,6 +81,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: src
+          ref: main
       - name: server.json for the MCP Registry
         run: src/scripts/server-json.sh "${GITHUB_REF_NAME#v}" dist/checksums.txt > dist/server.json
       - name: publish
@@ -91,19 +92,15 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "fons ${GITHUB_REF_NAME}" \
             --generate-notes
-      # The tap is updated only once a token for KooEric/homebrew-fons is stored as the
-      # repository secret HOMEBREW_TAP_TOKEN (fine-grained, contents: write on that repo).
-      - name: update Homebrew tap
-        env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        if: env.TAP_TOKEN != ''
+      # The Homebrew formula lives in this repository (Formula/fons.rb), so no separate tap
+      # repository or token is needed: brew tap KooEric/fons https://github.com/KooEric/fons
+      - name: update the Homebrew formula on main
+        working-directory: src
         run: |
-          git clone "https://x-access-token:${TAP_TOKEN}@github.com/KooEric/homebrew-fons.git" tap
-          mkdir -p tap/Formula
-          src/scripts/brew-formula.sh "${GITHUB_REF_NAME#v}" dist/checksums.txt > tap/Formula/fons.rb
-          cd tap
+          mkdir -p Formula
+          scripts/brew-formula.sh "${GITHUB_REF_NAME#v}" ../dist/checksums.txt > Formula/fons.rb
           git config user.name "fons release"
           git config user.email "fons-release@users.noreply.github.com"
           git add Formula/fons.rb
-          git commit -m "fons ${GITHUB_REF_NAME}"
-          git push
+          git commit -m "Homebrew formula for fons ${GITHUB_REF_NAME}"
+          git push origin HEAD:main
