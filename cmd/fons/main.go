@@ -35,10 +35,12 @@ Usage:
   fons ls [--json]                                    list sources
   fons rm <name> [--project]                          remove a source
   fons test <name>                                    connect and check it answers
-  fons tables <name>                                  list its tables and columns
+  fons tables <name>[.<schema>]                       list its tables (or a file source's columns)
   fons peek <name>[.<schema>.<table>] [-n 5]          show a few rows, sensitive columns masked
   fons sql "<query>" [--format table|csv|json] [--max-rows 1000] [--no-mask]
-  fons pull "<query>" -o <file.parquet|.csv|.json>   save a full result to a file
+  fons sql --on <name> "<query>"                      run inside a Redshift, Trino or Presto source
+  fons pull "<query>" -o <file.parquet|.csv|.json> [--on <name>]
+                                                      save a full result to a file
   fons mcp [--memory 1GB] [--timeout 60s] [--max-rows 1000] [--no-mask]
                                                       serve read-only tools to an AI agent (MCP, stdio)
   fons version
@@ -48,9 +50,14 @@ Locations:
   postgres://app:${PG_PASSWORD}@host:5432/shop
   mysql://app:${MYSQL_PASSWORD}@host:3306/shop
   ./app.sqlite  ./local.duckdb
+  redshift://me:${RS_PASSWORD}@cluster.xxxx.region.redshift.amazonaws.com:5439/dev
+  trino://me:${TRINO_PASSWORD}@trino.example.com/hive/default    (Hive, Iceberg and more via catalogs)
+  presto://me:${PRESTO_PASSWORD}@presto.example.com/hive/default (trino+http:// or presto+http:// without TLS)
 
 Secrets are never stored: write them as ${VAR} and they are read from the environment.
 Databases are attached read-only. Every query runs with a memory limit (--memory, default 1GB).
+Redshift, Trino and Presto run the query themselves, in their own SQL: one read-only statement,
+inside a READ ONLY transaction. Results stream back and stop at --max-rows.
 Sources live in ~/.config/fons/sources.yaml, and .fons/sources.yaml in a project wins over it.
 `
 
@@ -149,6 +156,9 @@ func cmdAdd(args []string, w io.Writer) error {
 		return fail(exitError, "%v", err)
 	}
 	k := *kind
+	if k != "" && !config.KnownKind(k) {
+		return fail(exitError, "unknown kind %q; use one of %s", k, strings.Join(config.Kinds, ", "))
+	}
 	if k == "" {
 		if k, err = config.DetectKind(loc); err != nil {
 			return fail(exitError, "%v", err)
@@ -313,6 +323,10 @@ func attachFor(ctx context.Context, rf runFlags, query string) (*engine.Engine, 
 		return nil, err
 	}
 	for _, src := range engine.Referenced(query, all) {
+		if config.IsRemote(src.Kind) {
+			e.Close()
+			return nil, fail(exitError, "%s is a %s source: queries run inside it, in its own SQL. Use --on %s and name its tables without the %s. prefix", src.Name, src.Kind, src.Name, src.Name)
+		}
 		if err := e.Attach(ctx, src); err != nil {
 			e.Close()
 			return nil, fail(exitError, "%v", err)
@@ -334,6 +348,9 @@ func cmdTest(ctx context.Context, args []string, w io.Writer) error {
 	src, err := config.Find(pos[0])
 	if err != nil {
 		return fail(exitError, "%v", err)
+	}
+	if config.IsRemote(src.Kind) {
+		return testRemote(ctx, src, w)
 	}
 	e, err := open(ctx, rf)
 	if err != nil {
@@ -366,11 +383,18 @@ func cmdTables(ctx context.Context, args []string, w io.Writer) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return fail(exitError, "usage: fons tables <name>")
+		return fail(exitError, "usage: fons tables <name>[.<schema>]")
 	}
-	src, err := config.Find(pos[0])
+	parts := strings.Split(pos[0], ".")
+	src, err := config.Find(parts[0])
 	if err != nil {
 		return fail(exitError, "%v", err)
+	}
+	if config.IsRemote(src.Kind) {
+		return tablesRemote(ctx, src, parts[1:], w)
+	}
+	if len(parts) > 1 {
+		return fail(exitError, "usage: fons tables %s (a schema can be named only for redshift, trino and presto)", src.Name)
 	}
 	e, err := open(ctx, rf)
 	if err != nil {
@@ -417,6 +441,9 @@ func cmdPeek(ctx context.Context, args []string, w, stderr io.Writer) error {
 	if src.Kind != config.KindFiles && !strings.Contains(target, ".") {
 		return fail(exitError, "%s is a database: name a table, for example fons peek %s.public.users (see fons tables %s)", name, name, name)
 	}
+	if config.IsRemote(src.Kind) {
+		return peekRemote(ctx, src, strings.Split(target, ".")[1:], *n, *noMask, w, stderr)
+	}
 	e, err := open(ctx, rf)
 	if err != nil {
 		return err
@@ -454,12 +481,13 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 	format := fs.String("format", "table", "table, csv or json")
 	maxRows := fs.Int("max-rows", 1000, "stop printing after this many rows (0 = no limit)")
 	noMask := fs.Bool("no-mask", false, "show sensitive columns")
+	on := fs.String("on", "", "run the query inside this Redshift, Trino or Presto source")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
-		return fail(exitError, "usage: fons sql \"<query>\" (use - to read the query from stdin)")
+		return fail(exitError, "usage: fons sql [--on <source>] \"<query>\" (use - to read the query from stdin)")
 	}
 	query := pos[0]
 	if query == "-" {
@@ -468,6 +496,16 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 			return fail(exitError, "%v", err)
 		}
 		query = string(b)
+	}
+	opts := output.Options{Format: *format, MaxRows: *maxRows, NoMask: *noMask}
+	if *on != "" {
+		src, err := remoteSource(*on)
+		if err != nil {
+			return err
+		}
+		if src.Kind != "" {
+			return sqlRemote(ctx, src, query, opts, w, stderr)
+		}
 	}
 	e, err := attachFor(ctx, rf, query)
 	if err != nil {
@@ -479,7 +517,7 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		return fail(exitError, "%v", err)
 	}
 	defer rows.Close()
-	res, err := output.Print(w, rows, output.Options{Format: *format, MaxRows: *maxRows, NoMask: *noMask})
+	res, err := output.Print(w, rows, opts)
 	if err != nil {
 		return fail(exitError, "%v", err)
 	}
@@ -494,6 +532,7 @@ func cmdPull(ctx context.Context, args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
 	rf := addRunFlags(fs)
 	out := fs.String("o", "", "output file (.parquet, .csv or .json)")
+	on := fs.String("on", "", "run the query inside this Redshift, Trino or Presto source")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -515,6 +554,15 @@ func cmdPull(ctx context.Context, args []string, w io.Writer) error {
 		format = "json"
 	default:
 		return fail(exitError, "output must end in .parquet, .csv or .json")
+	}
+	if *on != "" {
+		src, err := remoteSource(*on)
+		if err != nil {
+			return err
+		}
+		if src.Kind != "" {
+			return pullRemote(ctx, rf, src, query, *out, format, w)
+		}
 	}
 	e, err := attachFor(ctx, rf, query)
 	if err != nil {

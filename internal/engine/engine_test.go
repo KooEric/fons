@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/sqltext"
 )
 
 func entries(names ...string) []config.Entry {
@@ -102,8 +103,8 @@ func TestCountStatements(t *testing.T) {
 		"  ;  ":                             0,
 	}
 	for q, want := range cases {
-		if got := countStatements(q); got != want {
-			t.Errorf("countStatements(%q) = %d, want %d", q, got, want)
+		if got := sqltext.Count(q); got != want {
+			t.Errorf("Count(%q) = %d, want %d", q, got, want)
 		}
 	}
 }

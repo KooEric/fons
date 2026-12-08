@@ -151,3 +151,33 @@ func TestUnknownCommandExits2(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestRemoteSources(t *testing.T) {
+	f := newFons(t)
+	f.ok("add", "wh", "redshift://me:${FONS_T_RS_PW}@cluster.example.com:5439/dev")
+	f.ok("add", "lake", "trino://me@trino.example.com/hive/default")
+	f.ok("add", "old", "presto+http://me@presto.example.com:8080/hive")
+	ls := f.ok("ls")
+	for _, want := range []string{"redshift", "trino", "presto"} {
+		if !strings.Contains(ls, want) {
+			t.Errorf("ls is missing %s:\n%s", want, ls)
+		}
+	}
+	if code, _, errs := f.run("add", "bad", "redshift://me:plain@cl/dev"); code != 2 || !strings.Contains(errs, "${VAR}") {
+		t.Errorf("inline password: exit %d %s", code, errs)
+	}
+	// A DuckDB query that names a remote source says how to run it there instead.
+	if code, _, errs := f.run("sql", "select * from wh.public.orders"); code != 2 || !strings.Contains(errs, "--on wh") {
+		t.Errorf("remote reference: exit %d %s", code, errs)
+	}
+	// Writes are refused before any connection is made.
+	if code, _, errs := f.run("sql", "--on", "lake", "drop table x"); code != 2 || !strings.Contains(errs, "read-only") {
+		t.Errorf("write: exit %d %s", code, errs)
+	}
+	// --on a local source just runs in DuckDB.
+	f.write("n.csv", "n\n1\n2\n")
+	f.ok("add", "nums", "./n.csv")
+	if out := f.ok("sql", "--on", "nums", "--format", "csv", "select sum(n) s from nums"); out != "s\n3\n" {
+		t.Errorf("local --on: %q", out)
+	}
+}

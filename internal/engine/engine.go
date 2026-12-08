@@ -12,6 +12,7 @@ import (
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
 	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/sqltext"
 )
 
 // Options bound what one command may use.
@@ -103,7 +104,7 @@ func AttachSQL(src config.Entry) (string, error) {
 	case config.KindDuckDB:
 		return fmt.Sprintf("ATTACH %s AS %s (READ_ONLY)", quote(loc), name), nil
 	}
-	return "", fmt.Errorf("source %s: unknown kind %q", src.Name, src.Kind)
+	return "", fmt.Errorf("source %s: this fons does not know kind %q; upgrade fons", src.Name, src.Kind)
 }
 
 // mysqlDSN turns mysql://user:pass@host:port/db into the key=value form the DuckDB mysql extension reads.
@@ -220,7 +221,7 @@ func (e *Engine) CheckSelect(ctx context.Context, query string) error {
 		}
 		// Prepare, not PrepareContext: PrepareContext runs every statement but the last
 		// while preparing, and Prepare refuses more than one statement outright.
-		if n := countStatements(query); n != 1 {
+		if n := sqltext.Count(query); n != 1 {
 			return ErrNotReadOnly
 		}
 		s, err := c.Prepare(query)
@@ -241,57 +242,4 @@ func (e *Engine) CheckSelect(ctx context.Context, query string) error {
 		}
 		return nil
 	})
-}
-
-// countStatements counts statements the way DuckDB splits them, without running any.
-func countStatements(query string) int {
-	n := 0
-	for _, part := range splitStatements(query) {
-		if strings.TrimSpace(part) != "" {
-			n++
-		}
-	}
-	return n
-}
-
-// splitStatements splits on semicolons outside quotes and comments.
-func splitStatements(q string) []string {
-	var parts []string
-	var b strings.Builder
-	for i := 0; i < len(q); i++ {
-		c := q[i]
-		switch {
-		case c == '\'' || c == '"':
-			j := i + 1
-			for j < len(q) {
-				if q[j] == c {
-					if j+1 < len(q) && q[j+1] == c {
-						j += 2
-						continue
-					}
-					break
-				}
-				j++
-			}
-			b.WriteString(q[i:min(j+1, len(q))])
-			i = j
-		case c == '-' && i+1 < len(q) && q[i+1] == '-':
-			for i < len(q) && q[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < len(q) && q[i+1] == '*':
-			end := strings.Index(q[i+2:], "*/")
-			if end < 0 {
-				i = len(q)
-			} else {
-				i += end + 3
-			}
-		case c == ';':
-			parts = append(parts, b.String())
-			b.Reset()
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return append(parts, b.String())
 }

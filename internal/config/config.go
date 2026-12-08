@@ -27,10 +27,20 @@ const (
 	KindMySQL    = "mysql"
 	KindSQLite   = "sqlite"
 	KindDuckDB   = "duckdb"
+
+	// Remote kinds run each query inside the source, in its own SQL dialect.
+	KindRedshift = "redshift"
+	KindTrino    = "trino"  // Trino, and Hive or Iceberg tables through its catalogs
+	KindPresto   = "presto" // PrestoDB, and Hive tables through its catalogs
 )
 
 // Kinds lists every supported kind, for help text and validation.
-var Kinds = []string{KindFiles, KindPostgres, KindMySQL, KindSQLite, KindDuckDB}
+var Kinds = []string{KindFiles, KindPostgres, KindMySQL, KindSQLite, KindDuckDB, KindRedshift, KindTrino, KindPresto}
+
+// IsRemote reports whether queries for this kind run inside the source rather than in fons.
+func IsRemote(kind string) bool {
+	return kind == KindRedshift || kind == KindTrino || kind == KindPresto
+}
 
 // Source is one named entry in sources.yaml.
 type Source struct {
@@ -101,8 +111,10 @@ func Read(path string) (*File, error) {
 		if err := ValidateName(name); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		if !knownKind(s.Kind) {
-			return nil, fmt.Errorf("%s: source %q has unknown kind %q", path, name, s.Kind)
+		// An unknown kind is not an error here: a newer tool may have added it. It is
+		// reported when that source is used, so the other sources keep working.
+		if s.Kind == "" {
+			return nil, fmt.Errorf("%s: source %q has no kind", path, name)
 		}
 	}
 	return f, nil
@@ -184,7 +196,8 @@ func ValidateName(name string) error {
 	return nil
 }
 
-func knownKind(k string) bool {
+// KnownKind reports whether this build can use a kind.
+func KnownKind(k string) bool {
 	for _, x := range Kinds {
 		if x == k {
 			return true
@@ -201,6 +214,12 @@ func DetectKind(loc string) (string, error) {
 		return KindPostgres, nil
 	case strings.HasPrefix(l, "mysql://"):
 		return KindMySQL, nil
+	case strings.HasPrefix(l, "redshift://"):
+		return KindRedshift, nil
+	case strings.HasPrefix(l, "trino://"), strings.HasPrefix(l, "trino+http://"):
+		return KindTrino, nil
+	case strings.HasPrefix(l, "presto://"), strings.HasPrefix(l, "presto+http://"):
+		return KindPresto, nil
 	case strings.HasPrefix(l, "sqlite:"):
 		return KindSQLite, nil
 	case strings.HasSuffix(l, ".sqlite"), strings.HasSuffix(l, ".sqlite3"), strings.HasSuffix(l, ".db"):
