@@ -52,6 +52,7 @@ A Homebrew tap and release binaries come with the first public release.
 | `fons peek <name>[.<schema>.<table>] [-n 5]` | A few rows, sensitive columns masked |
 | `fons sql "<query>" [--format table\|csv\|json] [--max-rows N] [--no-mask]` | Run SQL. `-` reads the query from stdin |
 | `fons pull "<query or source.table>" -o out.parquet` | Save a whole result to `.parquet`, `.csv` or `.json` |
+| `fons mcp [--max-rows N] [--timeout 60s] [--no-mask]` | Serve read-only tools to an AI agent over MCP (stdio) |
 
 Every command that queries takes `--memory` (default `1GB`, or `$FONS_MEMORY`) and `--threads`.
 
@@ -70,8 +71,20 @@ Sources are saved in `~/.config/fons/sources.yaml`; `.fons/sources.yaml` in a pr
 it. The format is public, so other tools can read the same sources:
 [docs/sources-yaml.md](docs/sources-yaml.md).
 
+## For AI agents: `fons mcp`
+
+`fons mcp` gives an agent five read-only tools (`list_sources`, `list_tables`, `describe`,
+`peek`, `query`). Only a single SELECT runs, the database is locked against file and network
+access beyond your sources, sensitive columns are masked and results are capped.
+
+```bash
+claude mcp add fons -- /absolute/path/to/fons mcp
+```
+
+Setup for Claude Desktop, Cursor and others, and the full list of limits: [docs/mcp.md](docs/mcp.md).
+
 Planned next: Snowflake and Flight SQL (ADBC Go drivers), Spark (Spark Connect), BigQuery,
-Databricks, Google Sheets, and `fons mcp`, a read-only MCP server for agents.
+Databricks and Google Sheets.
 
 ## Part of a family
 

@@ -1,0 +1,389 @@
+// Package mcp serves fons to AI agents over the Model Context Protocol (stdio, JSON-RPC 2.0).
+//
+// The agent sees only the sources in sources.yaml and only through read-only tools.
+// Every call opens a fresh in-process DuckDB, attaches the sources it names, then locks
+// the database: no new attachments, no file or network access beyond those sources, and
+// no settings changes. Only a single SELECT runs. Sensitive-looking columns are masked,
+// results are capped, and secrets from the environment never appear in a reply.
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/engine"
+	"github.com/KooEric/fons/internal/output"
+)
+
+// Protocol versions this server speaks; the first is preferred.
+var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
+
+// Options are fixed by the person who starts the server, not by the agent.
+type Options struct {
+	Version     string
+	MemoryLimit string
+	Timeout     time.Duration
+	MaxRows     int  // hard cap on rows returned by one call
+	NoMask      bool // show sensitive columns (the person chose this with --no-mask)
+}
+
+// Server answers MCP requests.
+type Server struct {
+	opt Options
+	mu  sync.Mutex // one DuckDB at a time keeps memory bounded
+}
+
+// New returns a server with defaults filled in.
+func New(o Options) *Server {
+	if o.MaxRows <= 0 {
+		o.MaxRows = 1000
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = 60 * time.Second
+	}
+	if o.MemoryLimit == "" {
+		o.MemoryLimit = "1GB"
+	}
+	return &Server{opt: o}
+}
+
+type request struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type response struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+// Serve reads one JSON-RPC message per line from in and writes replies to out until in ends.
+func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	enc := json.NewEncoder(out)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var req request
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			if err := enc.Encode(response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{-32700, "parse error"}}); err != nil {
+				return err
+			}
+			continue
+		}
+		result, rerr := s.handle(ctx, req)
+		if len(req.ID) == 0 { // a notification gets no reply
+			continue
+		}
+		resp := response{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rerr}
+		if rerr == nil && result == nil {
+			resp.Result = struct{}{}
+		}
+		if err := enc.Encode(resp); err != nil {
+			return err
+		}
+	}
+	return sc.Err()
+}
+
+func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		v := protocolVersions[0]
+		for _, known := range protocolVersions {
+			if p.ProtocolVersion == known {
+				v = known
+			}
+		}
+		return map[string]any{
+			"protocolVersion": v,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "fons", "version": s.opt.Version},
+			"instructions": "fons gives read-only SQL access to the data sources the user registered. " +
+				"Start with list_sources, then list_tables or describe, then query. " +
+				"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
+				"and <source> for file sources. Results are capped and sensitive columns are masked.",
+		}, nil
+	case "ping":
+		return struct{}{}, nil
+	case "tools/list":
+		return map[string]any{"tools": tools()}, nil
+	case "tools/call":
+		var p struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, &rpcError{-32602, "invalid params"}
+		}
+		return s.call(ctx, p.Name, p.Arguments), nil
+	}
+	if strings.HasPrefix(req.Method, "notifications/") {
+		return nil, nil
+	}
+	return nil, &rpcError{-32601, "method not found: " + req.Method}
+}
+
+func tools() []map[string]any {
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	num := func(desc string) map[string]any {
+		return map[string]any{"type": "integer", "description": desc, "minimum": 1}
+	}
+	obj := func(props map[string]any, required ...string) map[string]any {
+		o := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+		if len(required) > 0 {
+			o["required"] = required
+		}
+		return o
+	}
+	ro := map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}
+	return []map[string]any{
+		{"name": "list_sources", "title": "List data sources",
+			"description": "List the data sources the user registered with fons: name and kind (postgres, mysql, sqlite, duckdb, files).",
+			"inputSchema": obj(map[string]any{}), "annotations": ro},
+		{"name": "list_tables", "title": "List tables",
+			"description": "List the tables of a database source with row estimates, or the columns of a file source.",
+			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources.")}, "source"), "annotations": ro},
+		{"name": "describe", "title": "Describe a table",
+			"description": "Columns and types of a table: <source>.<schema>.<table> for a database, <source> for files.",
+			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or sales for a file source.")}, "table"), "annotations": ro},
+		{"name": "peek", "title": "Show sample rows",
+			"description": "A few rows of a table, with sensitive columns masked.",
+			"inputSchema": obj(map[string]any{"table": str("As in describe."), "rows": num("Rows to show, default 5, at most 50.")}, "table"), "annotations": ro},
+		{"name": "query", "title": "Run a read-only query",
+			"description": "Run one SELECT in DuckDB SQL across any registered sources and return JSON rows. " +
+				"Anything but a single SELECT is refused. Prefer aggregates; results are capped.",
+			"inputSchema": obj(map[string]any{"sql": str("One SELECT statement."), "max_rows": num("Rows to return, default 200.")}, "sql"), "annotations": ro},
+	}
+}
+
+// call runs one tool and always returns a CallToolResult; failures set isError.
+func (s *Server) call(ctx context.Context, name string, args map[string]any) map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, s.opt.Timeout)
+	defer cancel()
+	all, err := config.LoadAll()
+	if err != nil {
+		return failure(err, nil)
+	}
+	var v any
+	switch name {
+	case "list_sources":
+		v, err = listSources(all)
+	case "list_tables":
+		v, err = s.listTables(ctx, all, argString(args, "source"))
+	case "describe":
+		v, err = s.describe(ctx, all, argString(args, "table"))
+	case "peek":
+		n := clamp(argInt(args, "rows", 5), 1, 50)
+		v, err = s.peek(ctx, all, argString(args, "table"), n)
+	case "query":
+		n := clamp(argInt(args, "max_rows", 200), 1, s.opt.MaxRows)
+		v, err = s.query(ctx, all, argString(args, "sql"), n)
+	default:
+		err = fmt.Errorf("unknown tool %q", name)
+	}
+	if err != nil {
+		return failure(err, all)
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return failure(err, all)
+	}
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": string(b)}}}
+}
+
+// failure reports an error to the agent with every secret the sources refer to hidden.
+func failure(err error, all []config.Entry) map[string]any {
+	msg := err.Error()
+	if errors.Is(err, context.DeadlineExceeded) {
+		msg = "the query took too long and was stopped; narrow it or aggregate"
+	}
+	for _, e := range all {
+		for _, secret := range config.SecretValues(e.URL) {
+			msg = strings.ReplaceAll(msg, secret, output.Mask)
+		}
+	}
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": msg}}, "isError": true}
+}
+
+func listSources(all []config.Entry) (any, error) {
+	type src struct {
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+	}
+	out := make([]src, 0, len(all))
+	for _, e := range all {
+		out = append(out, src{e.Name, e.Kind})
+	}
+	return map[string]any{"sources": out}, nil
+}
+
+// open starts a locked engine with the given sources attached.
+func (s *Server) open(ctx context.Context, srcs []config.Entry) (*engine.Engine, error) {
+	e, err := engine.Open(ctx, engine.Options{MemoryLimit: s.opt.MemoryLimit})
+	if err != nil {
+		return nil, err
+	}
+	for _, src := range srcs {
+		if err := e.Attach(ctx, src); err != nil {
+			e.Close()
+			return nil, err
+		}
+	}
+	if err := e.Lockdown(ctx, srcs); err != nil {
+		e.Close()
+		return nil, err
+	}
+	return e, nil
+}
+
+func find(all []config.Entry, name string) (config.Entry, error) {
+	for _, e := range all {
+		if e.Name == name {
+			return e, nil
+		}
+	}
+	return config.Entry{}, fmt.Errorf("no source named %q; call list_sources", name)
+}
+
+func (s *Server) rows(ctx context.Context, e *engine.Engine, q string, max int) (map[string]any, error) {
+	rows, err := e.DB().QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols, data, res, err := output.Collect(rows, output.Options{MaxRows: max, NoMask: s.opt.NoMask})
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]any, len(data))
+	for i, r := range data {
+		row := make([]any, len(r))
+		for j, v := range r {
+			row[j] = output.JSONValue(v)
+		}
+		out[i] = row
+	}
+	m := map[string]any{"columns": cols, "rows": out, "row_count": res.Rows, "truncated": res.Truncated}
+	if len(res.Masked) > 0 {
+		m["masked_columns"] = res.Masked
+	}
+	return m, nil
+}
+
+func (s *Server) listTables(ctx context.Context, all []config.Entry, name string) (any, error) {
+	src, err := find(all, name)
+	if err != nil {
+		return nil, err
+	}
+	e, err := s.open(ctx, []config.Entry{src})
+	if err != nil {
+		return nil, err
+	}
+	defer e.Close()
+	q := fmt.Sprintf(`SELECT schema_name || '.' || table_name AS "table", estimated_size AS rows_estimate
+FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name))
+	if src.Kind == config.KindFiles {
+		q = fmt.Sprintf("SELECT column_name, column_type FROM (DESCRIBE %s)", engine.Ident(src.Name))
+	}
+	return s.rows(ctx, e, q, 10000)
+}
+
+// target parses <source>[.<schema>.<table>] and opens an engine for it.
+func (s *Server) target(ctx context.Context, all []config.Entry, table string) (*engine.Engine, string, error) {
+	parts := strings.Split(table, ".")
+	src, err := find(all, parts[0])
+	if err != nil {
+		return nil, "", err
+	}
+	if src.Kind != config.KindFiles && len(parts) < 2 {
+		return nil, "", fmt.Errorf("%s is a database; name a table such as %s.public.orders (see list_tables)", src.Name, src.Name)
+	}
+	quoted := make([]string, len(parts))
+	for i, p := range parts {
+		quoted[i] = engine.Ident(p)
+	}
+	e, err := s.open(ctx, []config.Entry{src})
+	if err != nil {
+		return nil, "", err
+	}
+	return e, strings.Join(quoted, "."), nil
+}
+
+func (s *Server) describe(ctx context.Context, all []config.Entry, table string) (any, error) {
+	e, ref, err := s.target(ctx, all, table)
+	if err != nil {
+		return nil, err
+	}
+	defer e.Close()
+	return s.rows(ctx, e, fmt.Sprintf("SELECT column_name, column_type, \"null\" AS nullable FROM (DESCRIBE %s)", ref), 10000)
+}
+
+func (s *Server) peek(ctx context.Context, all []config.Entry, table string, n int) (any, error) {
+	e, ref, err := s.target(ctx, all, table)
+	if err != nil {
+		return nil, err
+	}
+	defer e.Close()
+	return s.rows(ctx, e, fmt.Sprintf("SELECT * FROM %s LIMIT %d", ref, n), n)
+}
+
+func (s *Server) query(ctx context.Context, all []config.Entry, q string, n int) (any, error) {
+	if strings.TrimSpace(q) == "" {
+		return nil, errors.New("sql is empty")
+	}
+	e, err := s.open(ctx, engine.Referenced(q, all))
+	if err != nil {
+		return nil, err
+	}
+	defer e.Close()
+	if err := e.CheckSelect(ctx, q); err != nil {
+		return nil, err
+	}
+	return s.rows(ctx, e, q, n)
+}
+
+func argString(args map[string]any, k string) string {
+	if v, ok := args[k].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+func argInt(args map[string]any, k string, d int) int {
+	switch v := args[k].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	}
+	return d
+}
+
+func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }

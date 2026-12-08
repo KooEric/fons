@@ -87,3 +87,23 @@ func TestQuoteEscapes(t *testing.T) {
 		t.Fatal("quoting")
 	}
 }
+
+func TestCountStatements(t *testing.T) {
+	cases := map[string]int{
+		"select 1":                          1,
+		"select 1;":                         1,
+		"select 1; select 2":                2,
+		"select ';' as x":                   1,
+		`select 1 as "a;b"`:                 1,
+		"select 1 -- ; drop\n":              1,
+		"select /* ; */ 1":                  1,
+		"select 'it''s; fine'":              1,
+		"select 1;\n/* x */ create table y": 2,
+		"  ;  ":                             0,
+	}
+	for q, want := range cases {
+		if got := countStatements(q); got != want {
+			t.Errorf("countStatements(%q) = %d, want %d", q, got, want)
+		}
+	}
+}
