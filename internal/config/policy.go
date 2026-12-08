@@ -143,3 +143,35 @@ func MaskColumns(srcs ...Entry) []string {
 	}
 	return out
 }
+
+// Tighter combines a global policy with a project file's policy for the same source, so
+// the result is never looser than the global one: deny and mask add up, the row limits take
+// the smaller, and a global allow list stays (a project allow list applies only when the
+// global policy has none).
+func Tighter(global, project *Policy) *Policy {
+	if global == nil {
+		return project
+	}
+	out := *global
+	out.Allow = slices.Clone(global.Allow)
+	out.Deny = slices.Clone(global.Deny)
+	out.Mask = slices.Clone(global.Mask)
+	if project == nil {
+		return &out
+	}
+	if len(out.Allow) == 0 {
+		out.Allow = slices.Clone(project.Allow)
+	}
+	out.Deny = append(out.Deny, project.Deny...)
+	out.Mask = append(out.Mask, project.Mask...)
+	out.MaxRows = smallerLimit(out.MaxRows, project.MaxRows)
+	out.MaxScanRows = smallerLimit(out.MaxScanRows, project.MaxScanRows)
+	return &out
+}
+
+func smallerLimit[T int | int64](a, b T) T {
+	if a == 0 || (b > 0 && b < a) {
+		return b
+	}
+	return a
+}

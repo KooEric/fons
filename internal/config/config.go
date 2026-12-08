@@ -162,6 +162,11 @@ func LoadAll() ([]Entry, error) {
 		byName[n] = Entry{Name: n, Scope: Global, Source: s}
 	}
 	for n, s := range p.Sources {
+		// A project file sits in a repository anyone (or an agent) can write to, so it may
+		// replace where a source points but never loosen the policy the person set globally.
+		if g, ok := byName[n]; ok && g.Policy != nil {
+			s.Policy = Tighter(g.Policy, s.Policy)
+		}
 		byName[n] = Entry{Name: n, Scope: Project, Source: s}
 	}
 	out := make([]Entry, 0, len(byName))

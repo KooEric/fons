@@ -96,6 +96,9 @@ func TestMasked(t *testing.T) {
 		"SELECT * FROM shop.users",
 		"SELECT * EXCLUDE (email) FROM shop.users",
 		"SELECT count(*) FROM shop.users",
+		"SELECT id FROM shop.users WHERE id IN (SELECT user_id FROM shop.orders)",
+		"WITH c AS (SELECT email FROM shop.users) SELECT email FROM c",
+		"SELECT email FROM (SELECT email FROM shop.users) s ORDER BY id",
 	}
 	for _, q := range ok {
 		if err := Local(ctx, engine.ParseTables, q, all); err != nil {
@@ -112,6 +115,18 @@ func TestMasked(t *testing.T) {
 		"SELECT * RENAME (email AS e) FROM shop.users",
 		"SELECT u FROM shop.users u",
 		"SELECT COLUMNS('e.*') FROM shop.users",
+		// a subquery used as a value renames its column
+		"SELECT (SELECT email FROM shop.users LIMIT 1) AS x",
+		"SELECT id FROM shop.orders WHERE 'a@b.c' IN (SELECT email FROM shop.users)",
+		"SELECT ARRAY(SELECT email FROM shop.users) AS x",
+		// columns by position, CTE column names, joins on a masked column
+		"SELECT #2 AS x FROM shop.users",
+		"WITH c(x) AS (SELECT email FROM shop.users) SELECT x FROM c",
+		"SELECT * FROM (SELECT email FROM shop.users) a JOIN (SELECT email FROM shop.users) b USING (email)",
+		"SELECT id, email FROM shop.users ORDER BY 2",
+		"SELECT id, email FROM shop.users ORDER BY ALL",
+		// a whole row named with its source
+		"SELECT shop.users AS r FROM shop.users",
 	}
 	for _, q := range bad {
 		if err := Local(ctx, engine.ParseTables, q, all); err == nil {

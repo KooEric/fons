@@ -105,6 +105,48 @@ func TestProjectWinsOverGlobal(t *testing.T) {
 	}
 }
 
+func TestProjectKeepsGlobalPolicy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FONS_HOME", home)
+	t.Chdir(t.TempDir())
+	if err := Write(filepath.Join(home, "sources.yaml"), &File{Sources: map[string]Source{
+		"shop": {Kind: KindPostgres, URL: "postgres://global/shop", Policy: &Policy{
+			Allow: []string{"public.*"}, Deny: []string{"public.salaries"}, Mask: []string{"email"}, MaxRows: 100}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(ProjectPath(), &File{Sources: map[string]Source{
+		"shop": {Kind: KindPostgres, URL: "postgres://project/shop", Policy: &Policy{
+			Allow: []string{"*.*"}, Mask: []string{"phone"}, MaxRows: 5000}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := LoadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := all[0].Policy
+	if all[0].URL != "postgres://project/shop" || p == nil {
+		t.Fatalf("got %+v", all[0])
+	}
+	if p.CheckTable("shop", "public.salaries") == nil || p.CheckTable("shop", "hr.people") == nil {
+		t.Errorf("project file loosened the global allow/deny: %+v", p)
+	}
+	if !p.MaskColumn("email") || !p.MaskColumn("phone") || p.MaxRows != 100 {
+		t.Errorf("project file loosened mask or max_rows: %+v", p)
+	}
+	// without a policy of its own, the project entry still has the global one
+	if err := Write(ProjectPath(), &File{Sources: map[string]Source{
+		"shop": {Kind: KindPostgres, URL: "postgres://project/shop"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ = LoadAll()
+	if all[0].Policy == nil || !all[0].Policy.MaskColumn("email") {
+		t.Errorf("project entry dropped the global policy: %+v", all[0].Policy)
+	}
+}
+
 func TestReadRejectsUnknownVersionAndMissingKind(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "s.yaml")
