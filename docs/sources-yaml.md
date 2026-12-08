@@ -115,7 +115,8 @@ write to. When it names a source the global file also names with a `policy`, the
 stays: the project's `deny` and `mask` add to it, the smaller `max_rows` and `max_scan_rows`
 win, and the global `allow` list is kept.
 
-Readers that do not apply `policy` yet (de-arsenal today) read the source as before.
+de-arsenal (from the release after 1.1.0) refuses a source whose policy has `allow`, `deny` or
+`mask`, since it connects to the database itself and cannot keep those rules.
 
 ## Audit record
 
