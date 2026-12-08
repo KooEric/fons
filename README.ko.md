@@ -11,7 +11,8 @@ fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id
 ```
 
 - `fons ls` 최대 메모리 30 MB, `fons sql "select 42"` 64 MB, 바이너리 87 MB(Linux amd64). CI가 예산을 넘으면 실패합니다.
-- 모든 쿼리에 메모리 상한(기본 1 GB, `--memory`). 넘치면 디스크로 내립니다.
+- 모든 쿼리에 메모리 상한(기본 1 GB, `--memory` 또는 `FONS_MEMORY`)과 스레드 수(`--threads` 또는 `FONS_THREADS`, 기본 전체 코어)를 둡니다. 넘치면 디스크로 내립니다. `--on`으로 보내는 쿼리는 그 엔진에서 돌아 노트북 자원을 거의 쓰지 않습니다.
+- `fons add`는 위치만 보고 종류를 알아냅니다. DBeaver·DataGrip에서 복사한 JDBC URL, Redshift를 가리키는 `postgres://`(→ `redshift://`로 저장), 폴더(`./data` → `./data/*.csv`)도 받고, 무엇을 바꿨는지 알려 줍니다.
 - 데이터베이스는 읽기 전용으로 붙고, 개인정보·비밀로 보이는 컬럼은 `•••`로 가려지며, 출력은 기본 1,000행에서 멈춥니다.
 - 비밀번호는 설정 파일에 쓰지 않습니다. `${VAR}`로 적으면 쓸 때 환경 변수에서 읽습니다.
 - 쿼리에 이름이 나온 소스에만 연결합니다.

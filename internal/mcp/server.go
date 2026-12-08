@@ -31,6 +31,7 @@ var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-
 type Options struct {
 	Version     string
 	MemoryLimit string
+	Threads     int // DuckDB threads per call; 0 = all cores
 	Timeout     time.Duration
 	MaxRows     int  // hard cap on rows returned by one call
 	NoMask      bool // show sensitive columns (the person chose this with --no-mask)
@@ -257,7 +258,7 @@ func listSources(all []config.Entry) (any, error) {
 
 // open starts a locked engine with the given sources attached.
 func (s *Server) open(ctx context.Context, srcs []config.Entry) (*engine.Engine, error) {
-	e, err := engine.Open(ctx, engine.Options{MemoryLimit: s.opt.MemoryLimit})
+	e, err := engine.Open(ctx, engine.Options{MemoryLimit: s.opt.MemoryLimit, Threads: s.opt.Threads})
 	if err != nil {
 		return nil, err
 	}

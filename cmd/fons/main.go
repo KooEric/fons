@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,7 +42,7 @@ Usage:
   fons sql --on <name> "<query>"                      run inside a remote source (Redshift, Trino, ...)
   fons pull "<query>" -o <file.parquet|.csv|.json> [--on <name>]
                                                       save a full result to a file
-  fons mcp [--memory 1GB] [--timeout 60s] [--max-rows 1000] [--no-mask]
+  fons mcp [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask]
                                                       serve read-only tools to an AI agent (MCP, stdio)
   fons version
 
@@ -57,7 +58,8 @@ Locations:
   spark://spark-connect.example.com:15002/sales?token=${SPARK_TOKEN}  (Spark Connect)
 
 Secrets are never stored: write them as ${VAR} and they are read from the environment.
-Databases are attached read-only. Every query runs with a memory limit (--memory, default 1GB).
+Databases are attached read-only. Every query runs with a memory limit (--memory, default 1GB; FONS_MEMORY) and
+--threads N (default all cores; FONS_THREADS). Past the limit DuckDB spills to disk.
 Redshift, Trino, Presto, Snowflake and Spark run the query themselves, in their own SQL: one read-only
 statement, inside a READ ONLY transaction where the engine has one. Results stream back and stop at --max-rows.
 Sources live in ~/.config/fons/sources.yaml, and .fons/sources.yaml in a project wins over it.
@@ -161,8 +163,22 @@ func cmdAdd(args []string, w io.Writer) error {
 	if k != "" && !config.KnownKind(k) {
 		return fail(exitError, "unknown kind %q; use one of %s", k, strings.Join(config.Kinds, ", "))
 	}
+	if (k == "" || k == config.KindFiles) && !strings.HasSuffix(loc, "/") {
+		if glob, ok := config.FolderGlob(loc); ok {
+			fmt.Fprintf(w, "%s is a folder: reading %s\n", loc, glob)
+			loc, k = glob, config.KindFiles
+		}
+	}
 	if k == "" {
-		if k, err = config.DetectKind(loc); err != nil {
+		r, err := config.Recognize(loc)
+		if err != nil {
+			return fail(exitError, "%v", err)
+		}
+		k, loc = r.Kind, r.URL
+		if r.Note != "" {
+			fmt.Fprintln(w, r.Note)
+		}
+		if err := config.CheckNoInlineSecret(loc); err != nil {
 			return fail(exitError, "%v", err)
 		}
 	}
@@ -295,8 +311,15 @@ type runFlags struct {
 func addRunFlags(fs *flag.FlagSet) runFlags {
 	return runFlags{
 		memory:  fs.String("memory", envOr("FONS_MEMORY", "1GB"), "DuckDB memory limit"),
-		threads: fs.Int("threads", 0, "DuckDB threads (0 = all cores)"),
+		threads: fs.Int("threads", envInt("FONS_THREADS", 0), "DuckDB threads (0 = all cores)"),
 	}
+}
+
+func envInt(k string, d int) int {
+	if v, err := strconv.Atoi(os.Getenv(k)); err == nil && v >= 0 {
+		return v
+	}
+	return d
 }
 
 func envOr(k, d string) string {
@@ -374,6 +397,9 @@ func cmdTest(ctx context.Context, args []string, w io.Writer) error {
 		return fail(exitProblem, "%s: connected but could not read: %v", src.Name, err)
 	}
 	fmt.Fprintf(w, "ok  %s (%s): %d %s, %d ms\n", src.Name, src.Kind, n, what, time.Since(start).Milliseconds())
+	if src.Kind == config.KindPostgres && config.LooksLikeRedshift(src.URL) {
+		fmt.Fprintf(w, "hint: this looks like Redshift. Saved as redshift, queries run inside Redshift in a READ ONLY transaction:\n  fons add %s '%s'\n", src.Name, config.AsRedshiftURL(src.URL))
+	}
 	return nil
 }
 
@@ -589,6 +615,7 @@ func cmdPull(ctx context.Context, args []string, w io.Writer) error {
 func cmdMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	memory := fs.String("memory", envOr("FONS_MEMORY", "1GB"), "DuckDB memory limit per call")
+	threads := fs.Int("threads", envInt("FONS_THREADS", 0), "DuckDB threads per call (0 = all cores)")
 	timeout := fs.Duration("timeout", 60*time.Second, "longest a call may run")
 	maxRows := fs.Int("max-rows", 1000, "most rows one call may return")
 	noMask := fs.Bool("no-mask", false, "show sensitive columns to the agent")
@@ -597,13 +624,13 @@ func cmdMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return err
 	}
 	if len(pos) != 0 {
-		return fail(exitError, "usage: fons mcp [--memory 1GB] [--timeout 60s] [--max-rows 1000] [--no-mask]")
+		return fail(exitError, "usage: fons mcp [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask]")
 	}
 	if _, err := config.LoadAll(); err != nil { // refuse to start on a broken sources.yaml
 		return fail(exitError, "%v", err)
 	}
 	fmt.Fprintln(stderr, "fons mcp: serving read-only tools on stdio")
-	srv := mcp.New(mcp.Options{Version: version, MemoryLimit: *memory, Timeout: *timeout, MaxRows: *maxRows, NoMask: *noMask})
+	srv := mcp.New(mcp.Options{Version: version, MemoryLimit: *memory, Threads: *threads, Timeout: *timeout, MaxRows: *maxRows, NoMask: *noMask})
 	if err := srv.Serve(ctx, stdin, stdout); err != nil {
 		return fail(exitError, "%v", err)
 	}

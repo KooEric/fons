@@ -213,6 +213,9 @@ func DetectKind(loc string) (string, error) {
 	l := strings.ToLower(loc)
 	switch {
 	case strings.HasPrefix(l, "postgres://"), strings.HasPrefix(l, "postgresql://"):
+		if LooksLikeRedshift(loc) {
+			return KindRedshift, nil
+		}
 		return KindPostgres, nil
 	case strings.HasPrefix(l, "mysql://"):
 		return KindMySQL, nil
@@ -238,6 +241,73 @@ func DetectKind(loc string) (string, error) {
 	}
 	return "", fmt.Errorf("cannot tell what %q is; pass --kind (%s)", loc, strings.Join(Kinds, ", "))
 }
+
+// LooksLikeRedshift reports whether a postgres:// or redshift:// URL points at Redshift:
+// an *.redshift.amazonaws.com or *.redshift-serverless.amazonaws.com host, or port 5439.
+func LooksLikeRedshift(loc string) bool {
+	u, err := url.Parse(envRe.ReplaceAllString(loc, "x")) // ${VAR} does not parse as userinfo
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return strings.HasSuffix(host, ".redshift.amazonaws.com") ||
+		strings.HasSuffix(host, ".redshift-serverless.amazonaws.com") ||
+		strings.HasSuffix(host, ".redshift.amazonaws.com.cn") ||
+		u.Port() == "5439"
+}
+
+// AsRedshiftURL turns a postgres:// or postgresql:// URL into the same redshift:// URL.
+func AsRedshiftURL(loc string) string {
+	for _, p := range []string{"postgresql://", "postgres://"} {
+		if len(loc) >= len(p) && strings.EqualFold(loc[:len(p)], p) {
+			return "redshift://" + loc[len(p):]
+		}
+	}
+	return loc
+}
+
+// FolderGlob turns a local folder (given without a trailing /) into a glob over the kind of
+// file it holds most: ./data with CSV files becomes ./data/*.csv. Files one level down
+// (Hive-style partitions such as dt=2024-01-01/) count too, giving ./data/**/*.parquet.
+// ok is false when loc is not a folder or holds no file fons can read.
+func FolderGlob(loc string) (glob string, ok bool) {
+	st, err := os.Stat(loc)
+	if err != nil || !st.IsDir() {
+		return "", false
+	}
+	best := func(pattern string) (string, int) {
+		counts := map[string]int{}
+		matches, _ := filepath.Glob(pattern)
+		for _, m := range matches {
+			if fi, err := os.Stat(m); err != nil || fi.IsDir() {
+				continue
+			}
+			for _, ext := range folderExts {
+				if strings.HasSuffix(strings.ToLower(m), ext) {
+					counts[ext]++
+					break
+				}
+			}
+		}
+		pick, n := "", 0
+		for _, ext := range folderExts { // fixed order, so ties are stable
+			if counts[ext] > n {
+				pick, n = ext, counts[ext]
+			}
+		}
+		return pick, n
+	}
+	dir := strings.TrimRight(loc, "/\\")
+	if ext, n := best(filepath.Join(dir, "*")); n > 0 {
+		return filepath.Join(dir, "*"+ext), true
+	}
+	if ext, n := best(filepath.Join(dir, "*", "*")); n > 0 {
+		return filepath.Join(dir, "**", "*"+ext), true
+	}
+	return "", false
+}
+
+var folderExts = []string{".parquet", ".csv", ".tsv", ".jsonl", ".ndjson", ".json", ".csv.gz", ".jsonl.gz", ".xlsx"}
 
 // FileReader picks the DuckDB table function for a file location, from its extension.
 // A location ending in / is a folder of Parquet files.

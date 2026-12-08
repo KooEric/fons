@@ -30,7 +30,7 @@ and then locks it:
   address, ...) come back as `•••`. Only the person starting the server can turn this off,
   with `fons mcp --no-mask`.
 - **Capped results.** At most `--max-rows` rows per call (default 1,000), a memory limit per
-  call (`--memory`, default 1 GB) and a time limit (`--timeout`, default 60 s).
+  call (`--memory`, default 1 GB; `--threads`, default all cores) and a time limit (`--timeout`, default 60 s).
 - **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
   from every error message.
 

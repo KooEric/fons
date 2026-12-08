@@ -61,13 +61,22 @@ Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the rele
 | `fons tables <name>[.<schema>]` | Tables with row estimates, or a file's columns and types |
 | `fons peek <name>[.<schema>.<table>] [-n 5]` | A few rows, sensitive columns masked |
 | `fons sql "<query>" [--format table\|csv\|json] [--max-rows N] [--no-mask]` | Run SQL. `-` reads the query from stdin |
-| `fons sql --on <name> "<query>"` | Run inside a Redshift, Trino or Presto source, in its own SQL |
+| `fons sql --on <name> "<query>"` | Run inside a remote source (Redshift, Trino, Presto, Snowflake, Spark), in its own SQL |
 | `fons pull "<query or source.table>" -o out.parquet [--on <name>]` | Save a whole result to `.parquet`, `.csv` or `.json` |
 | `fons mcp [--max-rows N] [--timeout 60s] [--no-mask]` | Serve read-only tools to an AI agent over MCP (stdio) |
 
-Every command that queries takes `--memory` (default `1GB`, or `$FONS_MEMORY`) and `--threads`.
+Every command that queries, `fons mcp` included, takes `--memory` (default `1GB`, or `$FONS_MEMORY`)
+and `--threads` (default all cores, or `$FONS_THREADS`). Queries sent with `--on` run on that
+engine and use almost nothing locally.
 
 ## Sources
+
+`fons add` works the kind out from the location. It also takes what you would copy from
+DBeaver or DataGrip: a JDBC URL (`jdbc:redshift://...`, `jdbc:trino://host:8080/hive?user=me`,
+`jdbc:snowflake://acct.snowflakecomputing.com/?db=...`), a `postgres://` URL that points at
+Redshift (saved as `redshift://`), or a folder (`./data` becomes `./data/*.csv`). It says what
+it changed. HiveServer2, ClickHouse, BigQuery, SQL Server and Oracle get a clear "not yet" with
+what to use instead; `--kind` overrides the guess.
 
 | Location | Kind |
 |---|---|
