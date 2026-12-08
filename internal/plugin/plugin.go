@@ -37,6 +37,9 @@ import (
 type Request struct {
 	DSN string `json:"dsn"`
 	SQL string `json:"sql"`
+	// MaxRows, when above 0, is the most rows fons will read. A plugin whose driver
+	// cannot stream (Spark) limits the query to it instead of holding the whole result.
+	MaxRows int `json:"max_rows,omitempty"`
 }
 
 // ColType describes one result column.
@@ -58,9 +61,20 @@ type trailer struct {
 	Error string `json:"error,omitempty"`
 }
 
-// Serve is a plugin's main loop: read one request, run it with the named database/sql
-// driver and stream the result. Errors are reported in the trailer, not as an exit code.
-func Serve(ctx context.Context, driver string, in io.Reader, out io.Writer) error {
+// Result is one running query inside a plugin.
+type Result interface {
+	Columns() []ColType
+	// Next returns the next row, or ok=false at the end.
+	Next() (row []any, ok bool, err error)
+	Close() error
+}
+
+// Query runs a request inside a plugin.
+type Query func(ctx context.Context, req Request) (Result, error)
+
+// ServeQuery is a plugin's main loop: read one request, check that it is one read-only
+// statement, run it and stream the result. Errors go in the trailer, not the exit code.
+func ServeQuery(ctx context.Context, in io.Reader, out io.Writer, run Query) error {
 	w := bufio.NewWriterSize(out, 64*1024)
 	defer w.Flush()
 	enc := json.NewEncoder(w)
@@ -75,43 +89,25 @@ func Serve(ctx context.Context, driver string, in io.Reader, out io.Writer) erro
 	if err := sqltext.CheckReadOnly(req.SQL); err != nil {
 		return fail(err)
 	}
-	db, err := sql.Open(driver, req.DSN)
+	req.SQL = strings.TrimRight(strings.TrimSpace(req.SQL), ";")
+	res, err := run(ctx, req)
 	if err != nil {
 		return fail(err)
 	}
-	defer db.Close()
-	rows, err := db.QueryContext(ctx, strings.TrimRight(strings.TrimSpace(req.SQL), ";"))
-	if err != nil {
-		return fail(err)
-	}
-	defer rows.Close()
-	types, err := rows.ColumnTypes()
-	if err != nil {
-		return fail(err)
-	}
-	h := header{Columns: make([]ColType, len(types))}
-	for i, t := range types {
-		c := ColType{Name: t.Name(), Type: strings.ToUpper(t.DatabaseTypeName())}
-		if p, s, ok := t.DecimalSize(); ok {
-			c.Precision, c.Scale, c.HasSize = p, s, true
-		}
-		h.Columns[i] = c
-	}
-	if err := enc.Encode(h); err != nil {
+	defer res.Close()
+	if err := enc.Encode(header{Columns: res.Columns()}); err != nil {
 		return err
 	}
-	vals := make([]any, len(types))
-	ptrs := make([]any, len(types))
-	for i := range vals {
-		ptrs[i] = &vals[i]
-	}
-	row := make([]any, len(types))
 	var n int64
-	for rows.Next() {
-		if err := rows.Scan(ptrs...); err != nil {
+	for {
+		row, ok, err := res.Next()
+		if err != nil {
 			return fail(err)
 		}
-		for i, v := range vals {
+		if !ok {
+			break
+		}
+		for i, v := range row {
 			row[i] = wire(v)
 		}
 		if err := enc.Encode(row); err != nil {
@@ -119,10 +115,65 @@ func Serve(ctx context.Context, driver string, in io.Reader, out io.Writer) erro
 		}
 		n++
 	}
-	if err := rows.Err(); err != nil {
-		return fail(err)
-	}
 	return enc.Encode(trailer{Done: true, Rows: n})
+}
+
+// Serve runs requests with a database/sql driver.
+func Serve(ctx context.Context, driver string, in io.Reader, out io.Writer) error {
+	return ServeQuery(ctx, in, out, func(ctx context.Context, req Request) (Result, error) {
+		db, err := sql.Open(driver, req.DSN)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := db.QueryContext(ctx, req.SQL)
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		types, err := rows.ColumnTypes()
+		if err != nil {
+			rows.Close()
+			db.Close()
+			return nil, err
+		}
+		cols := make([]ColType, len(types))
+		for i, t := range types {
+			c := ColType{Name: t.Name(), Type: strings.ToUpper(t.DatabaseTypeName())}
+			if p, s, ok := t.DecimalSize(); ok {
+				c.Precision, c.Scale, c.HasSize = p, s, true
+			}
+			cols[i] = c
+		}
+		return &sqlResult{db: db, rows: rows, cols: cols}, nil
+	})
+}
+
+type sqlResult struct {
+	db   *sql.DB
+	rows *sql.Rows
+	cols []ColType
+}
+
+func (r *sqlResult) Columns() []ColType { return r.cols }
+
+func (r *sqlResult) Next() ([]any, bool, error) {
+	if !r.rows.Next() {
+		return nil, false, r.rows.Err()
+	}
+	vals := make([]any, len(r.cols))
+	ptrs := make([]any, len(vals))
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	if err := r.rows.Scan(ptrs...); err != nil {
+		return nil, false, err
+	}
+	return vals, true, nil
+}
+
+func (r *sqlResult) Close() error {
+	r.rows.Close()
+	return r.db.Close()
 }
 
 // wire turns a driver value into JSON: numbers, strings, booleans and null as they are,

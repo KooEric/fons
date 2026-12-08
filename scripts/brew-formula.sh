@@ -44,6 +44,7 @@ class Fons < Formula
   def install
     bin.install "fons"
     bin.install "fons-snowflake"
+    bin.install "fons-spark"
   end
 
   test do

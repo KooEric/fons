@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	_ "github.com/jackc/pgx/v5/stdlib"            // registers "pgx"
@@ -33,10 +34,14 @@ type Conn struct {
 	tx      bool
 	plugin  string // path of the fons-<kind> plugin that runs queries, for plugin kinds
 	dsn     string // the plugin's DSN, sent on its stdin
+
+	// MaxRows, when above 0, tells a plugin how many rows will be read at most, so a
+	// driver that cannot stream (Spark) fetches no more than that.
+	MaxRows int
 }
 
 // pluginKinds run through a separate fons-<kind> executable that holds the driver.
-var pluginKinds = map[string]bool{config.KindSnowflake: true}
+var pluginKinds = map[string]bool{config.KindSnowflake: true, config.KindSpark: true}
 
 // Target is how to reach a source with a Go database driver.
 type Target struct {
@@ -53,6 +58,7 @@ type Target struct {
 //	trino://user:${PW}@host[:443]/catalog[/schema]   (https; trino+http:// for plain http)
 //	presto://user:${PW}@host[:443]/catalog[/schema]  (https; presto+http:// for plain http)
 //	snowflake://user:${PW}@account/database[/schema][?warehouse=WH&role=ROLE]
+//	spark://host[:15002][/database][?token=${TOKEN}&use_ssl=true&user_id=me]  (Spark Connect; sc:// too)
 //
 // Snowflake has no read-only transaction: there the statement check is the guard, so
 // connect with a role that can only read. Any gosnowflake DSN parameter (authenticator,
@@ -154,6 +160,39 @@ func Resolve(src config.Entry) (Target, error) {
 		u.Scheme = ""
 		u.RawQuery = q.Encode()
 		t.Driver, t.DSN = "snowflake", strings.TrimPrefix(u.String(), "//")
+		return t, nil
+	case config.KindSpark:
+		if (u.Scheme != "spark" && u.Scheme != "sc") || u.Hostname() == "" {
+			return Target{}, fmt.Errorf("source %s: a spark URL looks like spark://host:15002/database?token=${TOKEN}", src.Name)
+		}
+		if u.User != nil {
+			return Target{}, fmt.Errorf("source %s: put the Spark Connect token in ?token=${VAR}, not before the host", src.Name)
+		}
+		host := u.Host
+		if u.Port() == "" {
+			host += ":15002"
+		}
+		if db := strings.Trim(u.Path, "/"); db != "" {
+			if strings.Contains(db, "/") {
+				return Target{}, fmt.Errorf("source %s: the URL path is /database at most", src.Name)
+			}
+			t.Schema = db
+		}
+		// Spark Connect's own form: sc://host:port/;key=value;key=value
+		dsn := "sc://" + host
+		keys := make([]string, 0, len(q))
+		for k := range q {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		if len(keys) > 0 {
+			dsn += "/"
+		}
+		for _, k := range keys {
+			dsn += ";" + k + "=" + q.Get(k)
+		}
+		t.ReadTx = false
+		t.Driver, t.DSN = "spark", dsn
 		return t, nil
 	}
 	return Target{}, fmt.Errorf("source %s: %s is not a remote kind", src.Name, src.Kind)
@@ -278,7 +317,7 @@ func (c *Conn) Query(ctx context.Context, q string) (*Rows, error) {
 func (c *Conn) query(ctx context.Context, q string) (*Rows, error) {
 	q = strings.TrimRight(strings.TrimSpace(q), ";")
 	if c.plugin != "" {
-		s, err := plugin.Run(ctx, c.plugin, plugin.Request{DSN: c.dsn, SQL: q})
+		s, err := plugin.Run(ctx, c.plugin, plugin.Request{DSN: c.dsn, SQL: q, MaxRows: c.MaxRows})
 		if err != nil {
 			return nil, err
 		}

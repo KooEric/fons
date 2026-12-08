@@ -319,6 +319,9 @@ func (s *Server) remoteRows(ctx context.Context, src config.Entry, q string, use
 		return nil, err
 	}
 	defer c.Close()
+	if max > 0 {
+		c.MaxRows = max + 1 // one more, to tell that the result was cut
+	}
 	var rows *remote.Rows
 	if userSQL {
 		rows, err = c.Query(ctx, q)

@@ -79,8 +79,9 @@ Every command that queries takes `--memory` (default `1GB`, or `$FONS_MEMORY`) a
 | `trino://user:${VAR}@host/hive/default` (`trino+http://` without TLS) | `trino` (runs remotely; Hive, Iceberg, Delta via catalogs) |
 | `presto://user:${VAR}@host/hive/default` (`presto+http://` without TLS) | `presto` (runs remotely) |
 | `snowflake://user:${VAR}@account/db/schema?warehouse=WH&role=ROLE` | `snowflake` (runs remotely, through the `fons-snowflake` plugin) |
+| `spark://host:15002/db?token=${VAR}` (or `sc://`) | `spark` (runs remotely over Spark Connect, through the `fons-spark` plugin) |
 
-### Redshift, Trino, Presto, Hive and Snowflake
+### Redshift, Trino, Presto, Hive, Snowflake and Spark
 
 These engines run the query themselves; fons sends it and streams the result back, so a
 billion-row table never comes to your laptop. Write the engine's own SQL and name tables
@@ -100,7 +101,10 @@ Each query must be one read-only statement (`SELECT`, `WITH`, `SHOW`, `DESCRIBE`
 any `INSERT`, `INTO`, `CREATE`, `UNLOAD`, `EXPLAIN ANALYZE` ... is refused before it is sent),
 and it runs inside a `READ ONLY` transaction so the server refuses writes too. Use an account
 that is read-only on the server as well. Hive tables are reached through a Trino or Presto
-catalog; fons does not talk to HiveServer2 directly. `pull` writes Parquet with real types
+catalog; fons does not talk to HiveServer2 directly. Snowflake and Spark have no read-only
+transaction, so there the statement check (run again inside the plugin) is the guard: use a
+read-only role or token. Spark is reached over Spark Connect (Spark 3.4+, port 15002);
+`fons tables spark.<database>` lists a database's tables. `pull` writes Parquet with real types
 (integers, doubles, exact decimals, dates, timestamps).
 
 Sources are saved in `~/.config/fons/sources.yaml`; `.fons/sources.yaml` in a project wins over
@@ -119,8 +123,7 @@ claude mcp add fons -- /absolute/path/to/fons mcp
 
 Setup for Claude Desktop, Cursor and others, and the full list of limits: [docs/mcp.md](docs/mcp.md).
 
-Planned next: Snowflake and Flight SQL (ADBC Go drivers), Spark (Spark Connect), BigQuery,
-Databricks and Google Sheets.
+Planned next: Flight SQL (ADBC Go drivers), BigQuery, Databricks and Google Sheets.
 
 ## Part of a family
 

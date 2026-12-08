@@ -38,7 +38,7 @@ Usage:
   fons tables <name>[.<schema>]                       list its tables (or a file source's columns)
   fons peek <name>[.<schema>.<table>] [-n 5]          show a few rows, sensitive columns masked
   fons sql "<query>" [--format table|csv|json] [--max-rows 1000] [--no-mask]
-  fons sql --on <name> "<query>"                      run inside a Redshift, Trino or Presto source
+  fons sql --on <name> "<query>"                      run inside a remote source (Redshift, Trino, ...)
   fons pull "<query>" -o <file.parquet|.csv|.json> [--on <name>]
                                                       save a full result to a file
   fons mcp [--memory 1GB] [--timeout 60s] [--max-rows 1000] [--no-mask]
@@ -54,11 +54,12 @@ Locations:
   trino://me:${TRINO_PASSWORD}@trino.example.com/hive/default    (Hive, Iceberg and more via catalogs)
   presto://me:${PRESTO_PASSWORD}@presto.example.com/hive/default (trino+http:// or presto+http:// without TLS)
   snowflake://me:${SNOWFLAKE_PASSWORD}@xy12345.ap-northeast-2/analytics/public?warehouse=WH&role=READER
+  spark://spark-connect.example.com:15002/sales?token=${SPARK_TOKEN}  (Spark Connect)
 
 Secrets are never stored: write them as ${VAR} and they are read from the environment.
 Databases are attached read-only. Every query runs with a memory limit (--memory, default 1GB).
-Redshift, Trino, Presto and Snowflake run the query themselves, in their own SQL: one read-only statement,
-inside a READ ONLY transaction. Results stream back and stop at --max-rows.
+Redshift, Trino, Presto, Snowflake and Spark run the query themselves, in their own SQL: one read-only
+statement, inside a READ ONLY transaction where the engine has one. Results stream back and stop at --max-rows.
 Sources live in ~/.config/fons/sources.yaml, and .fons/sources.yaml in a project wins over it.
 `
 

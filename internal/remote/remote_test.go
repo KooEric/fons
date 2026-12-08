@@ -33,6 +33,9 @@ func TestResolve(t *testing.T) {
 			"https://me@presto.example.com:8443", true},
 		{config.KindSnowflake, "snowflake://me:${FONS_T_PW}@xy12345.ap-northeast-2/analytics/public?warehouse=COMPUTE_WH&role=READER", "snowflake", "analytics", "public",
 			"me:p%40ss@xy12345.ap-northeast-2/analytics/public?application=fons&role=READER&warehouse=COMPUTE_WH", false},
+		{config.KindSpark, "spark://localhost", "spark", "", "", "sc://localhost:15002", false},
+		{config.KindSpark, "sc://dbc.example.com:443/sales?use_ssl=true&token=${FONS_T_PW}", "spark", "", "sales",
+			"sc://dbc.example.com:443/;token=p@ss;use_ssl=true", false},
 	}
 	for _, c := range cases {
 		got, err := Resolve(entry(c.kind, c.url))
@@ -50,6 +53,7 @@ func TestResolveRefusesBadURLs(t *testing.T) {
 		config.KindTrino:    "trino://trino.example.com/hive", // no user
 		config.KindPresto:   "trino://me@presto.example.com",  // wrong scheme
 		config.KindRedshift: "postgres://me@cl/dev",           // wrong scheme
+		config.KindSpark:    "spark://me:pw@host/db",          // token belongs in ?token=
 		"postgres":          "postgres://me@db/x",             // not remote
 	} {
 		if _, err := Resolve(entry(kind, url)); err == nil {
@@ -170,5 +174,26 @@ func TestSnowflakeNeedsItsPlugin(t *testing.T) {
 	_, err := Open(entry(config.KindSnowflake, "snowflake://me@acct/db"))
 	if err == nil || !strings.Contains(err.Error(), "fons-snowflake") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSparkCatalogSQL(t *testing.T) {
+	c := &Conn{Name: "sk", Kind: config.KindSpark, Schema: "sales"}
+	tb, err := c.ParseTable([]string{"people"})
+	if err != nil || tb.Ref() != "`sales`.`people`" {
+		t.Fatalf("default database: %q %v", tb.Ref(), err)
+	}
+	if tb, _ := c.ParseTable([]string{"odd`db", "t"}); tb.Ref() != "`odd``db`.`t`" {
+		t.Errorf("backticks are doubled: %s", tb.Ref())
+	}
+	if q, err := c.TablesSQL("", "sales"); err != nil || q != "SHOW TABLES IN `sales`" {
+		t.Errorf("tables: %q %v", q, err)
+	}
+	if q := c.ColumnsSQL(tb); q != "DESCRIBE TABLE `sales`.`people`" {
+		t.Errorf("columns: %q", q)
+	}
+	noDB := &Conn{Name: "sk", Kind: config.KindSpark}
+	if tb, _ := noDB.ParseTable([]string{"t"}); tb.Ref() != "`t`" {
+		t.Errorf("no database: %q", tb.Ref())
 	}
 }
