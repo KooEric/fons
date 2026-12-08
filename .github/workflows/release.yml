@@ -1,0 +1,101 @@
+name: release
+
+# Push a tag such as v0.1.0 to build fons for each platform and publish a GitHub release
+# with the archives and their SHA-256 sums. Run it by hand (workflow_dispatch) to build the
+# archives as workflow artifacts only, without a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/release.yml", "scripts/brew-formula.sh"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # DuckDB is linked in through cgo, so each platform builds on its own runner.
+          - {os: ubuntu-24.04, goos: linux, goarch: amd64}
+          - {os: ubuntu-24.04-arm, goos: linux, goarch: arm64}
+          - {os: macos-15, goos: darwin, goarch: arm64}
+          - {os: macos-15-intel, goos: darwin, goarch: amd64}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: version
+        id: v
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dev+${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: test
+        run: go test ./...
+      - name: build
+        env:
+          CGO_ENABLED: "1"
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
+        run: |
+          go build -trimpath -ldflags "-s -w -X main.version=${{ steps.v.outputs.version }}" -o fons ./cmd/fons
+          ./fons version
+      - name: package
+        id: pkg
+        run: |
+          name="fons_${{ steps.v.outputs.version }}_${{ matrix.goos }}_${{ matrix.goarch }}"
+          mkdir "$name"
+          cp fons LICENSE README.md README.ko.md "$name"/
+          tar -czf "$name.tar.gz" "$name"
+          echo "file=$name.tar.gz" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ steps.pkg.outputs.file }}
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: checksums
+        working-directory: dist
+        run: sha256sum *.tar.gz > checksums.txt && cat checksums.txt
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "fons ${GITHUB_REF_NAME}" \
+            --generate-notes
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      # The tap is updated only once a token for KooEric/homebrew-fons is stored as the
+      # repository secret HOMEBREW_TAP_TOKEN (fine-grained, contents: write on that repo).
+      - name: update Homebrew tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        if: env.TAP_TOKEN != ''
+        run: |
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/KooEric/homebrew-fons.git" tap
+          mkdir -p tap/Formula
+          src/scripts/brew-formula.sh "${GITHUB_REF_NAME#v}" dist/checksums.txt > tap/Formula/fons.rb
+          cd tap
+          git config user.name "fons release"
+          git config user.email "fons-release@users.noreply.github.com"
+          git add Formula/fons.rb
+          git commit -m "fons ${GITHUB_REF_NAME}"
+          git push

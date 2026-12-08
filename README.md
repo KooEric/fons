@@ -38,7 +38,15 @@ Build from source for now (needs Go 1.24+ and a C compiler, since DuckDB is link
 go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
 ```
 
-A Homebrew tap and release binaries come with the first public release.
+Or, once the first release is out, a prebuilt binary (Linux and macOS, amd64 and arm64):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh   # checks SHA-256
+brew install KooEric/fons/fons                                                     # Homebrew tap
+```
+
+Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the release
+([.github/workflows/release.yml](.github/workflows/release.yml)).
 
 ## Commands
 
