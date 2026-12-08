@@ -63,7 +63,7 @@ func Recognize(loc string) (Recognized, error) {
 	case scheme == "bigquery" || strings.Contains(host, "bigquery") || strings.HasSuffix(host, ".googleapis.com"):
 		return Recognized{}, errors.New("BigQuery is not supported yet (planned); for now reach it through Trino's bigquery catalog, or export to Parquet")
 	case scheme == "databricks" || isDatabricksHost(host):
-		return Recognized{}, fmt.Errorf("Databricks is reached over Spark Connect: fons add <name> 'spark://%s:443/<database>?use_ssl=true&token=${DATABRICKS_TOKEN}&x-databricks-cluster-id=<cluster-id>'", orDefault(host, "<workspace-host>"))
+		return Recognized{}, fmt.Errorf("Databricks is reached over Spark Connect: fons add <name> 'spark://%s:443/<database>?use_ssl=true&token=${DATABRICKS_TOKEN}&x-databricks-cluster-id=<cluster-id>' (serverless: x-databricks-session-id=<any UUID, e.g. from uuidgen> in place of the cluster id)", orDefault(host, "<workspace-host>"))
 	case scheme == "sqlserver" || scheme == "mssql" || port == "1433":
 		return Recognized{}, errors.New("SQL Server is not supported yet")
 	case scheme == "oracle" || port == "1521":

@@ -11,7 +11,7 @@ import (
 
 // Table names one table inside a remote source.
 type Table struct {
-	Catalog string // Trino and Presto only
+	Catalog string // Trino and Presto; Snowflake's database; Spark's catalog (Databricks Unity Catalog)
 	Schema  string
 	Name    string
 
@@ -38,8 +38,9 @@ func (t Table) Ref() string {
 	return strings.Join(append(parts, q(t.Name)), ".")
 }
 
-// ParseTable reads the parts after the source name: table, schema.table, or for
-// Trino and Presto catalog.schema.table. Missing parts come from the source's URL.
+// ParseTable reads the parts after the source name: table, schema.table, or
+// catalog.schema.table (Trino, Presto, Spark with Unity Catalog; database.schema.table
+// for Snowflake). Missing parts come from the source's URL.
 func (c *Conn) ParseTable(parts []string) (Table, error) {
 	t := Table{Catalog: c.Catalog, Schema: c.Schema}
 	switch {
@@ -47,7 +48,7 @@ func (c *Conn) ParseTable(parts []string) (Table, error) {
 		t.Name = parts[0]
 	case len(parts) == 2:
 		t.Schema, t.Name = parts[0], parts[1]
-	case len(parts) == 3 && c.Kind != config.KindRedshift && c.Kind != config.KindSpark: // catalog, or database for Snowflake
+	case len(parts) == 3 && c.Kind != config.KindRedshift: // catalog, or database for Snowflake
 		t.Catalog, t.Schema, t.Name = parts[0], parts[1], parts[2]
 	default:
 		return Table{}, fmt.Errorf("name a table as %s.<schema>.<table>", c.Name)
@@ -93,6 +94,13 @@ WHERE table_schema NOT IN ('pg_catalog', 'information_schema', 'pg_internal', 'p
 		}
 		if schema == "" {
 			return "SHOW TABLES", nil
+		}
+		// Unity Catalog (Databricks): catalog.schema, given apart or dotted.
+		if cat, sch, ok := strings.Cut(schema, "."); ok && catalog == "" {
+			catalog, schema = cat, sch
+		}
+		if catalog != "" {
+			return "SHOW TABLES IN " + backtick(catalog) + "." + backtick(schema), nil
 		}
 		return "SHOW TABLES IN " + backtick(schema), nil
 	}

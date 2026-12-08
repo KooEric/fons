@@ -120,6 +120,16 @@ read-only role or token. Spark is reached over Spark Connect (Spark 3.4+, port 1
 `fons tables spark.<database>` lists a database's tables. `pull` writes Parquet with real types
 (integers, doubles, exact decimals, dates, timestamps).
 
+Databricks is Spark Connect on port 443 with a personal access token. A classic cluster takes
+its id; serverless compute (the only kind on Free Edition) takes any UUID as a session id
+(`uuidgen`). Unity Catalog names are `catalog.schema.table`: `fons tables dbx.samples.tpch`,
+`fons peek dbx.samples.tpch.orders`, and `allow: [samples.tpch.*]` in a policy.
+
+```bash
+fons add dbx 'spark://${DATABRICKS_HOST}:443/default?use_ssl=true&token=${DATABRICKS_TOKEN}&x-databricks-cluster-id=${DATABRICKS_CLUSTER_ID}'
+fons add dbx 'spark://${DATABRICKS_HOST}:443/default?use_ssl=true&token=${DATABRICKS_TOKEN}&x-databricks-session-id=<uuid>'   # serverless
+```
+
 Sources are saved in `~/.config/fons/sources.yaml`; `.fons/sources.yaml` in a project wins over
 it. The format is public, so other tools can read the same sources:
 [docs/sources-yaml.md](docs/sources-yaml.md).
