@@ -181,3 +181,35 @@ func TestRemoteSources(t *testing.T) {
 		t.Errorf("local --on: %q", out)
 	}
 }
+
+func TestAddFolderReadsItsFiles(t *testing.T) {
+	f := newFons(t)
+	if err := os.MkdirAll(filepath.Join(f.dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.write("data/a.csv", "id,plan\n1,pro\n")
+	f.write("data/b.csv", "id,plan\n2,free\n")
+	f.write("data/notes.md", "not data\n")
+	out := f.ok("add", "csvsrc", "./data")
+	if !strings.Contains(out, "*.csv") {
+		t.Fatalf("folder not turned into a CSV glob: %q", out)
+	}
+	if got := f.ok("sql", "--format", "csv", "select count(*) as n from csvsrc"); got != "n\n2\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestPostgresURLToRedshiftIsSavedAsRedshift(t *testing.T) {
+	f := newFons(t)
+	out := f.ok("add", "rs", "postgres://me:${RS_PW}@cl.abc.ap-northeast-2.redshift.amazonaws.com:5439/dev")
+	if !strings.Contains(out, "(redshift)") || !strings.Contains(out, "redshift://") {
+		t.Fatalf("%q", out)
+	}
+	b, _ := os.ReadFile(filepath.Join(os.Getenv("FONS_HOME"), "sources.yaml"))
+	if !strings.Contains(string(b), "redshift://me:${RS_PW}@cl.abc") {
+		t.Fatal(string(b))
+	}
+	if out := f.ok("add", "pg", "postgres://me:${RS_PW}@cl.abc.ap-northeast-2.redshift.amazonaws.com:5439/dev", "--kind", "postgres"); !strings.Contains(out, "(postgres)") {
+		t.Fatalf("--kind postgres must win: %q", out)
+	}
+}

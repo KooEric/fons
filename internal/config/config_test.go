@@ -133,3 +133,49 @@ func TestUnknownKindIsReadNotFatal(t *testing.T) {
 		t.Fatalf("got %+v", f.Sources)
 	}
 }
+
+func TestLooksLikeRedshift(t *testing.T) {
+	for loc, want := range map[string]bool{
+		"postgres://me:${PW}@cl.abc.ap-northeast-2.redshift.amazonaws.com/dev":      true,
+		"postgres://me@wg.123.ap-northeast-2.redshift-serverless.amazonaws.com/dev": true,
+		"postgres://me@10.0.0.5:5439/dev":                                           true,
+		"postgres://me@db.internal:5432/shop":                                       false,
+	} {
+		if got := LooksLikeRedshift(loc); got != want {
+			t.Errorf("%s: %v", loc, got)
+		}
+	}
+	if got := AsRedshiftURL("PostgreSQL://me@h:5439/d"); got != "redshift://me@h:5439/d" {
+		t.Error(got)
+	}
+}
+
+func TestFolderGlob(t *testing.T) {
+	dir := t.TempDir()
+	write := func(p string) {
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("flat/a.csv")
+	write("flat/b.csv")
+	write("flat/c.parquet")
+	write("parts/dt=2024-01-01/p.parquet")
+	write("empty/readme.md")
+	if g, ok := FolderGlob(filepath.Join(dir, "flat")); !ok || g != filepath.Join(dir, "flat", "*.csv") {
+		t.Errorf("flat: %q %v", g, ok)
+	}
+	if g, ok := FolderGlob(filepath.Join(dir, "parts")); !ok || g != filepath.Join(dir, "parts", "**", "*.parquet") {
+		t.Errorf("partitions: %q %v", g, ok)
+	}
+	if _, ok := FolderGlob(filepath.Join(dir, "empty")); ok {
+		t.Error("a folder without data files is not a source")
+	}
+	if _, ok := FolderGlob(filepath.Join(dir, "flat", "a.csv")); ok {
+		t.Error("a file is not a folder")
+	}
+}
