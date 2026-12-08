@@ -31,6 +31,8 @@ func TestResolve(t *testing.T) {
 			"http://me@localhost:8080?catalog=hive&schema=default", false},
 		{config.KindPresto, "presto://me@presto.example.com:8443", "presto", "", "",
 			"https://me@presto.example.com:8443", true},
+		{config.KindSnowflake, "snowflake://me:${FONS_T_PW}@xy12345.ap-northeast-2/analytics/public?warehouse=COMPUTE_WH&role=READER", "snowflake", "analytics", "public",
+			"me:p%40ss@xy12345.ap-northeast-2/analytics/public?application=fons&role=READER&warehouse=COMPUTE_WH", false},
 	}
 	for _, c := range cases {
 		got, err := Resolve(entry(c.kind, c.url))
@@ -138,5 +140,35 @@ func TestParseTable(t *testing.T) {
 	noCat := &Conn{Name: "lake", Kind: config.KindTrino}
 	if _, err := noCat.ParseTable([]string{"s", "t"}); err == nil {
 		t.Error("trino without catalog should ask for one")
+	}
+}
+
+func TestSnowflakeCatalogSQL(t *testing.T) {
+	c := &Conn{Name: "sf", Kind: config.KindSnowflake, Catalog: "analytics", Schema: "public"}
+	tb, err := c.ParseTable([]string{"orders"})
+	if err != nil || tb.Ref() != "analytics.public.orders" {
+		t.Fatalf("plain names stay unquoted so Snowflake folds them: %q %v", tb.Ref(), err)
+	}
+	if tb, _ := c.ParseTable([]string{"Mixed Case", "t"}); tb.Ref() != `analytics."Mixed Case".t` {
+		t.Errorf("odd names are quoted: %s", tb.Ref())
+	}
+	q, err := c.TablesSQL("", "public")
+	if err != nil || !strings.Contains(q, "analytics.information_schema.tables") || !strings.Contains(q, "UPPER('public')") {
+		t.Errorf("tables: %s %v", q, err)
+	}
+	if q := c.ColumnsSQL(tb); !strings.Contains(q, "table_name = UPPER('orders')") {
+		t.Errorf("columns: %s", q)
+	}
+	if _, err := (&Conn{Name: "sf", Kind: config.KindSnowflake}).ParseTable([]string{"s", "t"}); err == nil {
+		t.Error("no database should be refused")
+	}
+}
+
+func TestSnowflakeNeedsItsPlugin(t *testing.T) {
+	t.Setenv("FONS_PLUGIN_DIR", t.TempDir())
+	t.Setenv("PATH", "")
+	_, err := Open(entry(config.KindSnowflake, "snowflake://me@acct/db"))
+	if err == nil || !strings.Contains(err.Error(), "fons-snowflake") {
+		t.Fatalf("got %v", err)
 	}
 }

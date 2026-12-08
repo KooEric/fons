@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"slices"
 	"strings"
 
 	_ "github.com/jackc/pgx/v5/stdlib"            // registers "pgx"
@@ -20,6 +19,7 @@ import (
 	_ "github.com/trinodb/trino-go-client/trino"  // registers "trino"
 
 	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/plugin"
 	"github.com/KooEric/fons/internal/sqltext"
 )
 
@@ -31,7 +31,12 @@ type Conn struct {
 	Schema  string // the schema named in the URL; public for Redshift
 	db      *sql.DB
 	tx      bool
+	plugin  string // path of the fons-<kind> plugin that runs queries, for plugin kinds
+	dsn     string // the plugin's DSN, sent on its stdin
 }
+
+// pluginKinds run through a separate fons-<kind> executable that holds the driver.
+var pluginKinds = map[string]bool{config.KindSnowflake: true}
 
 // Target is how to reach a source with a Go database driver.
 type Target struct {
@@ -47,7 +52,11 @@ type Target struct {
 //	redshift://user:${PW}@host:5439/db[?sslmode=...]
 //	trino://user:${PW}@host[:443]/catalog[/schema]   (https; trino+http:// for plain http)
 //	presto://user:${PW}@host[:443]/catalog[/schema]  (https; presto+http:// for plain http)
+//	snowflake://user:${PW}@account/database[/schema][?warehouse=WH&role=ROLE]
 //
+// Snowflake has no read-only transaction: there the statement check is the guard, so
+// connect with a role that can only read. Any gosnowflake DSN parameter (authenticator,
+// private_key_file, ...) passes through the query string.
 // readonly_tx=false in the query string turns off the READ ONLY transaction, for a server
 // that refuses explicit transactions; the single read-only statement check still applies.
 func Resolve(src config.Entry) (Target, error) {
@@ -124,6 +133,28 @@ func Resolve(src config.Entry) (Target, error) {
 		u.Scheme, u.Path, u.RawQuery = scheme, "", q.Encode()
 		t.Driver, t.DSN = src.Kind, u.String()
 		return t, nil
+	case config.KindSnowflake:
+		if u.Scheme != "snowflake" || u.Host == "" {
+			return Target{}, fmt.Errorf("source %s: a snowflake URL looks like snowflake://user:${PW}@account/database/schema?warehouse=WH", src.Name)
+		}
+		path := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(path) > 2 {
+			return Target{}, fmt.Errorf("source %s: the URL path is /database/schema at most", src.Name)
+		}
+		if len(path) > 0 && path[0] != "" {
+			t.Catalog = path[0]
+		}
+		if len(path) > 1 {
+			t.Schema = path[1]
+		}
+		if q.Get("application") == "" {
+			q.Set("application", "fons")
+		}
+		t.ReadTx = false // Snowflake ignores READ ONLY; the statement check guards it
+		u.Scheme = ""
+		u.RawQuery = q.Encode()
+		t.Driver, t.DSN = "snowflake", strings.TrimPrefix(u.String(), "//")
+		return t, nil
 	}
 	return Target{}, fmt.Errorf("source %s: %s is not a remote kind", src.Name, src.Kind)
 }
@@ -134,6 +165,13 @@ func Open(src config.Entry) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	if pluginKinds[src.Kind] {
+		path, err := plugin.Find(src.Kind)
+		if err != nil {
+			return nil, err
+		}
+		return &Conn{Name: src.Name, Kind: src.Kind, Catalog: t.Catalog, Schema: t.Schema, plugin: path, dsn: t.DSN}, nil
+	}
 	db, err := sql.Open(t.Driver, t.DSN)
 	if err != nil {
 		return nil, Redact(fmt.Errorf("source %s: %w", src.Name, err), src)
@@ -143,18 +181,72 @@ func Open(src config.Entry) (*Conn, error) {
 }
 
 // Close ends the connection.
-func (c *Conn) Close() error { return c.db.Close() }
+func (c *Conn) Close() error {
+	if c.db == nil {
+		return nil
+	}
+	return c.db.Close()
+}
 
-// Rows is a running query. Close it to end the query and its transaction.
+// Rows is a running query, from a Go driver or a plugin. Close it to end the query and
+// its transaction.
 type Rows struct {
-	*sql.Rows
-	tx *sql.Tx
+	rows   *sql.Rows
+	tx     *sql.Tx
+	stream *plugin.Stream
+}
+
+// Columns are the result's column names.
+func (r *Rows) Columns() ([]string, error) {
+	if r.stream != nil {
+		return r.stream.Columns()
+	}
+	return r.rows.Columns()
+}
+
+// ColumnTypes describe the result's columns.
+func (r *Rows) ColumnTypes() ([]plugin.ColType, error) {
+	if r.stream != nil {
+		return r.stream.ColumnTypes(), nil
+	}
+	types, err := r.rows.ColumnTypes()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]plugin.ColType, len(types))
+	for i, t := range types {
+		c := plugin.ColType{Name: t.Name(), Type: t.DatabaseTypeName()}
+		if p, s, ok := t.DecimalSize(); ok {
+			c.Precision, c.Scale, c.HasSize = p, s, true
+		}
+		out[i] = c
+	}
+	return out, nil
+}
+
+// Next moves to the next row.
+func (r *Rows) Next() bool {
+	if r.stream != nil {
+		return r.stream.Next()
+	}
+	return r.rows.Next()
+}
+
+// Scan copies the current row into dest.
+func (r *Rows) Scan(dest ...any) error {
+	if r.stream != nil {
+		return r.stream.Scan(dest...)
+	}
+	return r.rows.Scan(dest...)
 }
 
 // Err is the error that ended the rows, if any. The Presto client ends every result with
 // its own EOF error carrying the query id; that is a normal end, not a failure.
 func (r *Rows) Err() error {
-	err := r.Rows.Err()
+	if r.stream != nil {
+		return r.stream.Err()
+	}
+	err := r.rows.Err()
 	var eof *presto.EOF
 	if errors.As(err, &eof) {
 		return nil
@@ -164,7 +256,10 @@ func (r *Rows) Err() error {
 
 // Close stops reading and rolls back the read-only transaction.
 func (r *Rows) Close() error {
-	err := r.Rows.Close()
+	if r.stream != nil {
+		return r.stream.Close()
+	}
+	err := r.rows.Close()
 	if r.tx != nil {
 		_ = r.tx.Rollback()
 	}
@@ -182,12 +277,19 @@ func (c *Conn) Query(ctx context.Context, q string) (*Rows, error) {
 // query runs SQL that fons wrote itself (catalog lookups), still in a read-only transaction.
 func (c *Conn) query(ctx context.Context, q string) (*Rows, error) {
 	q = strings.TrimRight(strings.TrimSpace(q), ";")
+	if c.plugin != "" {
+		s, err := plugin.Run(ctx, c.plugin, plugin.Request{DSN: c.dsn, SQL: q})
+		if err != nil {
+			return nil, err
+		}
+		return &Rows{stream: s}, nil
+	}
 	if !c.tx {
 		rows, err := c.db.QueryContext(ctx, q)
 		if err != nil {
 			return nil, err
 		}
-		return &Rows{Rows: rows}, nil
+		return &Rows{rows: rows}, nil
 	}
 	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -198,7 +300,7 @@ func (c *Conn) query(ctx context.Context, q string) (*Rows, error) {
 		_ = tx.Rollback()
 		return nil, err
 	}
-	return &Rows{Rows: rows, tx: tx}, nil
+	return &Rows{rows: rows, tx: tx}, nil
 }
 
 // Ping runs SELECT 1 and returns the server's version when it can tell.
@@ -228,37 +330,11 @@ func (c *Conn) Ping(ctx context.Context) (string, error) {
 }
 
 // ErrNotReadOnly is returned for anything but one read-only statement.
-var ErrNotReadOnly = errors.New("only one read-only statement (SELECT, WITH, SHOW, DESCRIBE or EXPLAIN) is allowed")
-
-var leading = []string{"select", "with", "show", "describe", "desc", "explain", "values", "table"}
-
-// Words that change data, schema or grants, or write files. Any of them outside quotes
-// and comments refuses the query, even inside a WITH, a subquery or EXPLAIN ANALYZE.
-// Transaction and session statements (BEGIN, SET, ...) are already refused because the
-// statement must start with a read-only keyword.
-var writes = []string{
-	"insert", "update", "delete", "merge", "upsert", "create", "drop", "alter", "truncate",
-	"rename", "grant", "revoke", "copy", "unload", "into", "call", "execute", "prepare",
-	"deallocate", "refresh", "vacuum", "analyze",
-}
+var ErrNotReadOnly = sqltext.ErrNotReadOnly
 
 // CheckReadOnly accepts exactly one statement that starts with a read-only keyword and has
 // no writing keyword anywhere. The READ ONLY transaction is the second line of defence.
-func CheckReadOnly(q string) error {
-	if sqltext.Count(q) != 1 {
-		return ErrNotReadOnly
-	}
-	words := sqltext.Words(q)
-	if len(words) == 0 || !slices.Contains(leading, words[0]) {
-		return ErrNotReadOnly
-	}
-	for _, w := range words {
-		if slices.Contains(writes, w) {
-			return fmt.Errorf("%w (found %s)", ErrNotReadOnly, strings.ToUpper(w))
-		}
-	}
-	return nil
-}
+func CheckReadOnly(q string) error { return sqltext.CheckReadOnly(q) }
 
 // Redact hides the secrets a source's URL refers to in an error message.
 func Redact(err error, srcs ...config.Entry) error {

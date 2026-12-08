@@ -53,10 +53,11 @@ Locations:
   redshift://me:${RS_PASSWORD}@cluster.xxxx.region.redshift.amazonaws.com:5439/dev
   trino://me:${TRINO_PASSWORD}@trino.example.com/hive/default    (Hive, Iceberg and more via catalogs)
   presto://me:${PRESTO_PASSWORD}@presto.example.com/hive/default (trino+http:// or presto+http:// without TLS)
+  snowflake://me:${SNOWFLAKE_PASSWORD}@xy12345.ap-northeast-2/analytics/public?warehouse=WH&role=READER
 
 Secrets are never stored: write them as ${VAR} and they are read from the environment.
 Databases are attached read-only. Every query runs with a memory limit (--memory, default 1GB).
-Redshift, Trino and Presto run the query themselves, in their own SQL: one read-only statement,
+Redshift, Trino, Presto and Snowflake run the query themselves, in their own SQL: one read-only statement,
 inside a READ ONLY transaction. Results stream back and stop at --max-rows.
 Sources live in ~/.config/fons/sources.yaml, and .fons/sources.yaml in a project wins over it.
 `

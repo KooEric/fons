@@ -58,10 +58,16 @@ fons writes both files with mode `0600`.
 | `redshift` | `redshift://user:${VAR}@host:5439/db`, optional `?sslmode=` (default `require`) | Postgres wire protocol (pgx, simple protocol); query runs inside Redshift |
 | `trino` | `trino://user:${VAR}@host[:443]/catalog[/schema]`; `trino+http://` without TLS (port 8080) | Trino client; query runs inside Trino. Hive, Iceberg and Delta tables are reached through its catalogs |
 | `presto` | `presto://user:${VAR}@host[:443]/catalog[/schema]`; `presto+http://` without TLS | PrestoDB client; query runs inside Presto |
+| `snowflake` | `snowflake://user:${VAR}@account/database[/schema]?warehouse=WH&role=ROLE`; other gosnowflake DSN parameters (`authenticator`, ...) pass through | the `fons-snowflake` plugin; query runs inside Snowflake |
 
-`redshift`, `trino` and `presto` are **remote kinds**: the query is written in that engine's
+`redshift`, `trino`, `presto` and `snowflake` are **remote kinds**: the query is written in that engine's
 SQL and runs there; only results come back. Each query must be one read-only statement and
 runs in a `READ ONLY` transaction. Add `readonly_tx=false` to the URL only for a server that
-refuses explicit transactions; the statement check still applies.
+refuses explicit transactions; the statement check still applies. Snowflake has no read-only
+transaction, so there the statement check is the guard: connect with a role that can only read.
+
+Heavy drivers live in **plugins**, separate `fons-<kind>` executables that fons starts per query
+(found in `$FONS_PLUGIN_DIR`, next to fons, or on PATH), so fons itself stays small. Release
+archives and Homebrew include them. Today: `fons-snowflake`.
 
 Later versions add kinds (`snowflake`, `bigquery`, `spark`, ...) without changing these (see rule 5).

@@ -119,7 +119,7 @@ func TestReadRejectsUnknownVersionAndMissingKind(t *testing.T) {
 func TestUnknownKindIsReadNotFatal(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/sources.yaml"
-	body := "version: 1\nsources:\n  a:\n    kind: files\n    url: /x.csv\n  b:\n    kind: snowflake\n    url: snowflake://acct\n"
+	body := "version: 1\nsources:\n  a:\n    kind: files\n    url: /x.csv\n  b:\n    kind: bigquery\n    url: bigquery://proj\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestUnknownKindIsReadNotFatal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a newer kind must not break the file: %v", err)
 	}
-	if f.Sources["b"].Kind != "snowflake" || KnownKind("snowflake") {
+	if f.Sources["b"].Kind != "bigquery" || KnownKind("bigquery") {
 		t.Fatalf("got %+v", f.Sources)
 	}
 }

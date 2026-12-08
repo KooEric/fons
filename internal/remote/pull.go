@@ -2,7 +2,6 @@ package remote
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"os"
@@ -14,6 +13,7 @@ import (
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
 	"github.com/KooEric/fons/internal/engine"
+	"github.com/KooEric/fons/internal/plugin"
 )
 
 // column says how one result column is staged in DuckDB and written to the file.
@@ -129,11 +129,11 @@ func Pull(ctx context.Context, e *engine.Engine, rows *Rows, out, format string)
 
 // planColumns picks a staging type for each column from the type the server reports.
 // Anything unknown is kept as text, so no value is ever lost.
-func planColumns(types []*sql.ColumnType) []column {
+func planColumns(types []plugin.ColType) []column {
 	cols := make([]column, len(types))
 	seen := map[string]int{}
 	for i, t := range types {
-		name := t.Name()
+		name := t.Name
 		if name == "" {
 			name = fmt.Sprintf("col%d", i+1)
 		}
@@ -144,7 +144,21 @@ func planColumns(types []*sql.ColumnType) []column {
 			seen[k] = 1
 		}
 		c := column{name: name, stage: "VARCHAR", convert: toText}
-		switch baseType(t.DatabaseTypeName()) {
+		switch baseType(t.Type) {
+		case "FIXED": // Snowflake NUMBER
+			p, s, ok := t.Precision, t.Scale, t.HasSize
+			switch {
+			case ok && s == 0 && p <= 18:
+				c.stage, c.convert = "BIGINT", toInt
+			case ok && p > 0 && p <= 38:
+				c.final = fmt.Sprintf("DECIMAL(%d,%d)", p, s)
+			default:
+				c.final = "DOUBLE"
+			}
+		case "TIMESTAMP_NTZ":
+			c.stage, c.convert = "TIMESTAMP", toTime
+		case "TIMESTAMP_LTZ", "TIMESTAMP_TZ":
+			c.stage, c.convert = "TIMESTAMPTZ", toTime
 		case "INT2", "INT4", "INT8", "SMALLINT", "INTEGER", "INT", "BIGINT", "TINYINT":
 			c.stage, c.convert = "BIGINT", toInt
 		case "FLOAT4", "FLOAT8", "REAL", "DOUBLE", "DOUBLE PRECISION", "FLOAT":
@@ -159,9 +173,9 @@ func planColumns(types []*sql.ColumnType) []column {
 			c.stage, c.convert = "TIMESTAMPTZ", toTime
 		case "NUMERIC", "DECIMAL":
 			// Decimals travel as text and are cast on the way out, so no digit is rounded.
-			if p, s, ok := t.DecimalSize(); ok && p > 0 && p <= 38 {
+			if p, s := t.Precision, t.Scale; t.HasSize && p > 0 && p <= 38 {
 				c.final = fmt.Sprintf("DECIMAL(%d,%d)", p, s)
-			} else if p, s, ok := sizeFromName(t.DatabaseTypeName()); ok {
+			} else if p, s, ok := sizeFromName(t.Type); ok {
 				c.final = fmt.Sprintf("DECIMAL(%d,%d)", p, s)
 			} else {
 				c.final = "DOUBLE"

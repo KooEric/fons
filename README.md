@@ -78,8 +78,9 @@ Every command that queries takes `--memory` (default `1GB`, or `$FONS_MEMORY`) a
 | `redshift://user:${VAR}@host:5439/db` | `redshift` (runs remotely) |
 | `trino://user:${VAR}@host/hive/default` (`trino+http://` without TLS) | `trino` (runs remotely; Hive, Iceberg, Delta via catalogs) |
 | `presto://user:${VAR}@host/hive/default` (`presto+http://` without TLS) | `presto` (runs remotely) |
+| `snowflake://user:${VAR}@account/db/schema?warehouse=WH&role=ROLE` | `snowflake` (runs remotely, through the `fons-snowflake` plugin) |
 
-### Redshift, Trino, Presto and Hive
+### Redshift, Trino, Presto, Hive and Snowflake
 
 These engines run the query themselves; fons sends it and streams the result back, so a
 billion-row table never comes to your laptop. Write the engine's own SQL and name tables
