@@ -1,0 +1,532 @@
+// Command fons adds data sources once and queries them with SQL, from one binary.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/engine"
+	"github.com/KooEric/fons/internal/output"
+)
+
+// Exit codes match de-arsenal: 0 ok, 1 a check found a problem, 2 could not run.
+const (
+	exitOK      = 0
+	exitProblem = 1
+	exitError   = 2
+)
+
+var version = "dev"
+
+const usage = `fons — query anything, from one binary
+
+Usage:
+  fons add <name> <location> [--kind K] [--project]   register a source
+  fons ls [--json]                                    list sources
+  fons rm <name> [--project]                          remove a source
+  fons test <name>                                    connect and check it answers
+  fons tables <name>                                  list its tables and columns
+  fons peek <name>[.<schema>.<table>] [-n 5]          show a few rows, sensitive columns masked
+  fons sql "<query>" [--format table|csv|json] [--max-rows 1000] [--no-mask]
+  fons pull "<query>" -o <file.parquet|.csv|.json>   save a full result to a file
+  fons version
+
+Locations:
+  ./data/*.csv  ./events/*.parquet  ./book.xlsx  s3://bucket/events/
+  postgres://app:${PG_PASSWORD}@host:5432/shop
+  mysql://app:${MYSQL_PASSWORD}@host:3306/shop
+  ./app.sqlite  ./local.duckdb
+
+Secrets are never stored: write them as ${VAR} and they are read from the environment.
+Databases are attached read-only. Every query runs with a memory limit (--memory, default 1GB).
+Sources live in ~/.config/fons/sources.yaml, and .fons/sources.yaml in a project wins over it.
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+type cliError struct {
+	code int
+	err  error
+}
+
+func (e cliError) Error() string { return e.err.Error() }
+
+func fail(code int, format string, a ...any) error {
+	return cliError{code: code, err: fmt.Errorf(format, a...)}
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(stdout, usage)
+		return exitOK
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	cmd, rest := args[0], args[1:]
+	var err error
+	switch cmd {
+	case "add":
+		err = cmdAdd(rest, stdout)
+	case "ls", "list":
+		err = cmdLs(rest, stdout)
+	case "rm", "remove":
+		err = cmdRm(rest, stdout)
+	case "test":
+		err = cmdTest(ctx, rest, stdout)
+	case "tables":
+		err = cmdTables(ctx, rest, stdout)
+	case "peek":
+		err = cmdPeek(ctx, rest, stdout, stderr)
+	case "sql", "query":
+		err = cmdSQL(ctx, rest, stdout, stderr)
+	case "pull":
+		err = cmdPull(ctx, rest, stdout)
+	case "version", "--version":
+		fmt.Fprintln(stdout, "fons", version)
+	default:
+		err = fail(exitError, "unknown command %q (see `fons --help`)", cmd)
+	}
+	if err == nil {
+		return exitOK
+	}
+	fmt.Fprintln(stderr, "fons:", err)
+	var ce cliError
+	if errors.As(err, &ce) {
+		return ce.code
+	}
+	return exitError
+}
+
+// parse lets flags come before or after positional arguments.
+func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	fs.SetOutput(io.Discard)
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, fail(exitError, "%v", err)
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, nil
+		}
+		pos = append(pos, args[0])
+		args = args[1:]
+	}
+}
+
+func cmdAdd(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("add", flag.ContinueOnError)
+	kind := fs.String("kind", "", "source kind")
+	project := fs.Bool("project", false, "save in .fons/sources.yaml")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 2 {
+		return fail(exitError, "usage: fons add <name> <location> [--kind K] [--project]")
+	}
+	name, loc := pos[0], pos[1]
+	if err := config.ValidateName(name); err != nil {
+		return fail(exitError, "%v", err)
+	}
+	if err := config.CheckNoInlineSecret(loc); err != nil {
+		return fail(exitError, "%v", err)
+	}
+	k := *kind
+	if k == "" {
+		if k, err = config.DetectKind(loc); err != nil {
+			return fail(exitError, "%v", err)
+		}
+	}
+	if k == config.KindFiles {
+		if _, err := config.FileReader(loc); err != nil {
+			return fail(exitError, "%v", err)
+		}
+		loc = absLocal(loc)
+	}
+	if k == config.KindSQLite || k == config.KindDuckDB {
+		loc = absLocal(loc)
+	}
+	path, err := targetPath(*project)
+	if err != nil {
+		return err
+	}
+	f, err := config.Read(path)
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	_, existed := f.Sources[name]
+	f.Sources[name] = config.Source{Kind: k, URL: loc}
+	if err := config.Write(path, f); err != nil {
+		return fail(exitError, "%v", err)
+	}
+	verb := "added"
+	if existed {
+		verb = "updated"
+	}
+	fmt.Fprintf(w, "%s %s (%s) in %s\n", verb, name, k, path)
+	fmt.Fprintf(w, "next: fons test %s\n", name)
+	return nil
+}
+
+// absLocal makes a relative file path absolute, so the source works from any directory.
+func absLocal(loc string) string {
+	if strings.Contains(loc, "://") || filepath.IsAbs(loc) || strings.HasPrefix(loc, "${") {
+		return loc
+	}
+	prefix := ""
+	if strings.HasPrefix(loc, "sqlite:") {
+		prefix, loc = "sqlite:", strings.TrimPrefix(loc, "sqlite:")
+	}
+	if a, err := filepath.Abs(loc); err == nil {
+		if strings.HasSuffix(loc, "/") {
+			a += "/"
+		}
+		return prefix + a
+	}
+	return prefix + loc
+}
+
+func targetPath(project bool) (string, error) {
+	if project {
+		return config.ProjectPath(), nil
+	}
+	p, err := config.GlobalPath()
+	if err != nil {
+		return "", fail(exitError, "%v", err)
+	}
+	return p, nil
+}
+
+func cmdLs(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("ls", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print JSON lines")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	all, err := config.LoadAll()
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	if len(all) == 0 && !*asJSON {
+		fmt.Fprintln(w, "no sources yet: fons add <name> <location>")
+		return nil
+	}
+	if *asJSON {
+		for _, e := range all {
+			fmt.Fprintf(w, "{\"name\":%q,\"kind\":%q,\"scope\":%q,\"url\":%q}\n", e.Name, e.Kind, e.Scope, e.URL)
+		}
+		return nil
+	}
+	nw, kw := len("NAME"), len("KIND")
+	for _, e := range all {
+		nw = max(nw, len(e.Name))
+		kw = max(kw, len(e.Kind))
+	}
+	fmt.Fprintf(w, "%-*s  %-*s  %-7s  %s\n", nw, "NAME", kw, "KIND", "SCOPE", "LOCATION")
+	for _, e := range all {
+		fmt.Fprintf(w, "%-*s  %-*s  %-7s  %s\n", nw, e.Name, kw, e.Kind, e.Scope, e.URL)
+	}
+	return nil
+}
+
+func cmdRm(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("rm", flag.ContinueOnError)
+	project := fs.Bool("project", false, "remove from .fons/sources.yaml")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return fail(exitError, "usage: fons rm <name> [--project]")
+	}
+	path, err := targetPath(*project)
+	if err != nil {
+		return err
+	}
+	f, err := config.Read(path)
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	if _, ok := f.Sources[pos[0]]; !ok {
+		return fail(exitError, "no source named %q in %s", pos[0], path)
+	}
+	delete(f.Sources, pos[0])
+	if err := config.Write(path, f); err != nil {
+		return fail(exitError, "%v", err)
+	}
+	fmt.Fprintf(w, "removed %s from %s\n", pos[0], path)
+	return nil
+}
+
+type runFlags struct {
+	memory  *string
+	threads *int
+}
+
+func addRunFlags(fs *flag.FlagSet) runFlags {
+	return runFlags{
+		memory:  fs.String("memory", envOr("FONS_MEMORY", "1GB"), "DuckDB memory limit"),
+		threads: fs.Int("threads", 0, "DuckDB threads (0 = all cores)"),
+	}
+}
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func open(ctx context.Context, rf runFlags) (*engine.Engine, error) {
+	e, err := engine.Open(ctx, engine.Options{MemoryLimit: *rf.memory, Threads: *rf.threads})
+	if err != nil {
+		return nil, fail(exitError, "%v", err)
+	}
+	return e, nil
+}
+
+// attachFor opens the engine and attaches only the sources the query names.
+func attachFor(ctx context.Context, rf runFlags, query string) (*engine.Engine, error) {
+	all, err := config.LoadAll()
+	if err != nil {
+		return nil, fail(exitError, "%v", err)
+	}
+	e, err := open(ctx, rf)
+	if err != nil {
+		return nil, err
+	}
+	for _, src := range engine.Referenced(query, all) {
+		if err := e.Attach(ctx, src); err != nil {
+			e.Close()
+			return nil, fail(exitError, "%v", err)
+		}
+	}
+	return e, nil
+}
+
+func cmdTest(ctx context.Context, args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	rf := addRunFlags(fs)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return fail(exitError, "usage: fons test <name>")
+	}
+	src, err := config.Find(pos[0])
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	e, err := open(ctx, rf)
+	if err != nil {
+		return err
+	}
+	defer e.Close()
+	start := time.Now()
+	if err := e.Attach(ctx, src); err != nil {
+		return fail(exitProblem, "%s: cannot connect: %v", src.Name, err)
+	}
+	probe := fmt.Sprintf("SELECT count(*) FROM duckdb_tables() WHERE database_name = %s", engine.Quote(src.Name))
+	what := "tables"
+	if src.Kind == config.KindFiles {
+		probe = fmt.Sprintf("SELECT count(*) FROM (SELECT * FROM %s LIMIT 1000)", engine.Ident(src.Name))
+		what = "rows read (first 1,000 at most)"
+	}
+	var n int64
+	if err := e.DB().QueryRowContext(ctx, probe).Scan(&n); err != nil {
+		return fail(exitProblem, "%s: connected but could not read: %v", src.Name, err)
+	}
+	fmt.Fprintf(w, "ok  %s (%s): %d %s, %d ms\n", src.Name, src.Kind, n, what, time.Since(start).Milliseconds())
+	return nil
+}
+
+func cmdTables(ctx context.Context, args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("tables", flag.ContinueOnError)
+	rf := addRunFlags(fs)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return fail(exitError, "usage: fons tables <name>")
+	}
+	src, err := config.Find(pos[0])
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	e, err := open(ctx, rf)
+	if err != nil {
+		return err
+	}
+	defer e.Close()
+	if err := e.Attach(ctx, src); err != nil {
+		return fail(exitProblem, "%s: cannot connect: %v", src.Name, err)
+	}
+	var q string
+	if src.Kind == config.KindFiles {
+		q = fmt.Sprintf("SELECT column_name, column_type FROM (DESCRIBE %s)", engine.Ident(src.Name))
+	} else {
+		q = fmt.Sprintf(`SELECT schema_name || '.' || table_name AS "table", estimated_size AS rows_estimate, column_count AS columns
+FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name))
+	}
+	rows, err := e.DB().QueryContext(ctx, q)
+	if err != nil {
+		return fail(exitProblem, "%v", err)
+	}
+	defer rows.Close()
+	_, err = output.Print(w, rows, output.Options{Format: "table", NoMask: true})
+	return err
+}
+
+func cmdPeek(ctx context.Context, args []string, w, stderr io.Writer) error {
+	fs := flag.NewFlagSet("peek", flag.ContinueOnError)
+	rf := addRunFlags(fs)
+	n := fs.Int("n", 5, "rows")
+	noMask := fs.Bool("no-mask", false, "show sensitive columns")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return fail(exitError, "usage: fons peek <name>[.<schema>.<table>]")
+	}
+	target := pos[0]
+	name := strings.SplitN(target, ".", 2)[0]
+	src, err := config.Find(name)
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	if src.Kind != config.KindFiles && !strings.Contains(target, ".") {
+		return fail(exitError, "%s is a database: name a table, for example fons peek %s.public.users (see fons tables %s)", name, name, name)
+	}
+	e, err := open(ctx, rf)
+	if err != nil {
+		return err
+	}
+	defer e.Close()
+	if err := e.Attach(ctx, src); err != nil {
+		return fail(exitProblem, "%s: cannot connect: %v", src.Name, err)
+	}
+	parts := strings.Split(target, ".")
+	for i := range parts {
+		parts[i] = engine.Ident(parts[i])
+	}
+	rows, err := e.DB().QueryContext(ctx, fmt.Sprintf("SELECT * FROM %s LIMIT %d", strings.Join(parts, "."), *n))
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	defer rows.Close()
+	res, err := output.Print(w, rows, output.Options{Format: "table", NoMask: *noMask})
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	noteMasked(stderr, res)
+	return nil
+}
+
+func noteMasked(stderr io.Writer, res output.Result) {
+	if len(res.Masked) > 0 {
+		fmt.Fprintf(stderr, "masked: %s (use --no-mask to show)\n", strings.Join(res.Masked, ", "))
+	}
+}
+
+func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
+	fs := flag.NewFlagSet("sql", flag.ContinueOnError)
+	rf := addRunFlags(fs)
+	format := fs.String("format", "table", "table, csv or json")
+	maxRows := fs.Int("max-rows", 1000, "stop printing after this many rows (0 = no limit)")
+	noMask := fs.Bool("no-mask", false, "show sensitive columns")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return fail(exitError, "usage: fons sql \"<query>\" (use - to read the query from stdin)")
+	}
+	query := pos[0]
+	if query == "-" {
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return fail(exitError, "%v", err)
+		}
+		query = string(b)
+	}
+	e, err := attachFor(ctx, rf, query)
+	if err != nil {
+		return err
+	}
+	defer e.Close()
+	rows, err := e.DB().QueryContext(ctx, query)
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	defer rows.Close()
+	res, err := output.Print(w, rows, output.Options{Format: *format, MaxRows: *maxRows, NoMask: *noMask})
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	noteMasked(stderr, res)
+	if res.Truncated {
+		fmt.Fprintf(stderr, "stopped at %d rows (--max-rows); use fons pull to save everything\n", res.Rows)
+	}
+	return nil
+}
+
+func cmdPull(ctx context.Context, args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
+	rf := addRunFlags(fs)
+	out := fs.String("o", "", "output file (.parquet, .csv or .json)")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || *out == "" {
+		return fail(exitError, "usage: fons pull \"<query or source.table>\" -o out.parquet")
+	}
+	query := pos[0]
+	if !strings.Contains(strings.ToLower(query), "select") && !strings.ContainsAny(query, " \n") {
+		query = "SELECT * FROM " + query
+	}
+	format := ""
+	switch strings.ToLower(filepath.Ext(*out)) {
+	case ".parquet":
+		format = "parquet"
+	case ".csv":
+		format = "csv"
+	case ".json", ".jsonl", ".ndjson":
+		format = "json"
+	default:
+		return fail(exitError, "output must end in .parquet, .csv or .json")
+	}
+	e, err := attachFor(ctx, rf, query)
+	if err != nil {
+		return err
+	}
+	defer e.Close()
+	tmp := *out + ".fons-tmp"
+	start := time.Now()
+	res, err := e.DB().ExecContext(ctx, fmt.Sprintf("COPY (%s) TO %s (FORMAT %s)", query, engine.Quote(tmp), format))
+	if err != nil {
+		os.Remove(tmp)
+		return fail(exitError, "%v", err)
+	}
+	if err := os.Rename(tmp, *out); err != nil {
+		return fail(exitError, "%v", err)
+	}
+	n, _ := res.RowsAffected()
+	fmt.Fprintf(w, "wrote %d rows to %s in %.1fs\n", n, *out, time.Since(start).Seconds())
+	return nil
+}

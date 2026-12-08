@@ -1,0 +1,159 @@
+// Package engine runs SQL in an in-process DuckDB with only the sources a query names attached.
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+
+	_ "github.com/duckdb/duckdb-go/v2"
+
+	"github.com/KooEric/fons/internal/config"
+)
+
+// Options bound what one command may use.
+type Options struct {
+	MemoryLimit string // DuckDB memory_limit, for example "1GB"
+	Threads     int    // 0 keeps DuckDB's default
+}
+
+// Engine is one DuckDB database living for one command.
+type Engine struct {
+	db       *sql.DB
+	attached map[string]bool
+}
+
+// Open starts an in-memory DuckDB with the memory limit set before anything runs.
+func Open(ctx context.Context, o Options) (*Engine, error) {
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		return nil, err
+	}
+	// One connection, so ATTACH and views made earlier are visible to the query.
+	db.SetMaxOpenConns(1)
+	stmts := []string{}
+	if o.MemoryLimit != "" {
+		stmts = append(stmts, fmt.Sprintf("SET memory_limit = %s", quote(o.MemoryLimit)))
+	}
+	if o.Threads > 0 {
+		stmts = append(stmts, fmt.Sprintf("SET threads = %d", o.Threads))
+	}
+	for _, s := range stmts {
+		if _, err := db.ExecContext(ctx, s); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", s, err)
+		}
+	}
+	return &Engine{db: db, attached: map[string]bool{}}, nil
+}
+
+// Close releases the database.
+func (e *Engine) Close() error { return e.db.Close() }
+
+// DB exposes the connection pool for callers that run their own statements.
+func (e *Engine) DB() *sql.DB { return e.db }
+
+// Attach makes a source reachable by its name: a read-only database catalog, or a view over files.
+func (e *Engine) Attach(ctx context.Context, src config.Entry) error {
+	if e.attached[src.Name] {
+		return nil
+	}
+	stmt, err := AttachSQL(src)
+	if err != nil {
+		return err
+	}
+	if _, err := e.db.ExecContext(ctx, stmt); err != nil {
+		return fmt.Errorf("source %s: %w", src.Name, err)
+	}
+	e.attached[src.Name] = true
+	return nil
+}
+
+// AttachSQL builds the statement that exposes one source. Environment references are expanded here, at use time.
+func AttachSQL(src config.Entry) (string, error) {
+	loc, err := config.Expand(src.URL)
+	if err != nil {
+		return "", fmt.Errorf("source %s: %w", src.Name, err)
+	}
+	name := ident(src.Name)
+	switch src.Kind {
+	case config.KindFiles:
+		fn, err := config.FileReader(src.URL)
+		if err != nil {
+			return "", err
+		}
+		path := loc
+		if strings.HasSuffix(path, "/") {
+			path += "**/*.parquet"
+		}
+		return fmt.Sprintf("CREATE OR REPLACE TEMP VIEW %s AS SELECT * FROM %s(%s)", name, fn, quote(path)), nil
+	case config.KindPostgres:
+		return fmt.Sprintf("ATTACH %s AS %s (TYPE postgres, READ_ONLY)", quote(loc), name), nil
+	case config.KindMySQL:
+		dsn, err := mysqlDSN(loc)
+		if err != nil {
+			return "", fmt.Errorf("source %s: %w", src.Name, err)
+		}
+		return fmt.Sprintf("ATTACH %s AS %s (TYPE mysql, READ_ONLY)", quote(dsn), name), nil
+	case config.KindSQLite:
+		return fmt.Sprintf("ATTACH %s AS %s (TYPE sqlite, READ_ONLY)", quote(strings.TrimPrefix(loc, "sqlite:")), name), nil
+	case config.KindDuckDB:
+		return fmt.Sprintf("ATTACH %s AS %s (READ_ONLY)", quote(loc), name), nil
+	}
+	return "", fmt.Errorf("source %s: unknown kind %q", src.Name, src.Kind)
+}
+
+// mysqlDSN turns mysql://user:pass@host:port/db into the key=value form the DuckDB mysql extension reads.
+func mysqlDSN(loc string) (string, error) {
+	u, err := url.Parse(loc)
+	if err != nil {
+		return "", err
+	}
+	parts := []string{}
+	add := func(k, v string) {
+		if v != "" {
+			parts = append(parts, k+"="+v)
+		}
+	}
+	add("host", u.Hostname())
+	add("port", u.Port())
+	if u.User != nil {
+		add("user", u.User.Username())
+		if pw, ok := u.User.Password(); ok {
+			add("passwd", pw)
+		}
+	}
+	add("database", strings.TrimPrefix(u.Path, "/"))
+	return strings.Join(parts, " "), nil
+}
+
+// Referenced returns the sources whose name appears in the query as an identifier,
+// so a query that reads one database does not open connections to all of them.
+func Referenced(query string, all []config.Entry) []config.Entry {
+	scrubbed := stripLiterals(query)
+	var out []config.Entry
+	for _, e := range all {
+		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_."])"?` + regexp.QuoteMeta(e.Name) + `"?($|[^A-Za-z0-9_])`)
+		if re.MatchString(scrubbed) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+var literalRe = regexp.MustCompile(`'(?:[^']|'')*'|--[^\n]*`)
+
+func stripLiterals(q string) string { return literalRe.ReplaceAllString(q, " ") }
+
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+// Quote is exported for callers building SQL with literals.
+func Quote(s string) string { return quote(s) }
+
+// Ident is exported for callers building SQL with identifiers.
+func Ident(s string) string { return ident(s) }
