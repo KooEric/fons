@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fons": {
+      "command": "fons",
+      "args": ["mcp"]
+    }
+  }
+}
