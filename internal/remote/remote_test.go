@@ -192,6 +192,17 @@ func TestSparkCatalogSQL(t *testing.T) {
 	if q := c.ColumnsSQL(tb); q != "DESCRIBE TABLE `sales`.`people`" {
 		t.Errorf("columns: %q", q)
 	}
+	// Databricks Unity Catalog names tables catalog.schema.table.
+	uc, err := c.ParseTable([]string{"samples", "tpch", "orders"})
+	if err != nil || uc.Ref() != "`samples`.`tpch`.`orders`" {
+		t.Errorf("three-part name: %q %v", uc.Ref(), err)
+	}
+	if q, err := c.TablesSQL("samples", "tpch"); err != nil || q != "SHOW TABLES IN `samples`.`tpch`" {
+		t.Errorf("tables in catalog.schema: %q %v", q, err)
+	}
+	if q, err := c.TablesSQL("", "samples.tpch"); err != nil || q != "SHOW TABLES IN `samples`.`tpch`" {
+		t.Errorf("tables in a dotted schema: %q %v", q, err)
+	}
 	noDB := &Conn{Name: "sk", Kind: config.KindSpark}
 	if tb, _ := noDB.ParseTable([]string{"t"}); tb.Ref() != "`t`" {
 		t.Errorf("no database: %q", tb.Ref())

@@ -89,7 +89,16 @@ func tablesRemote(ctx context.Context, src config.Entry, parts []string, w io.Wr
 		return fail(exitProblem, "%s: %v", src.Name, remote.Redact(err, src))
 	}
 	defer rows.Close()
-	listed, err := hideDeniedRows(rows, src, c.Catalog, c.Schema)
+	if catalog == "" {
+		catalog = c.Catalog
+	}
+	if schema == "" {
+		schema = c.Schema
+	}
+	if cat, sch, ok := strings.Cut(schema, "."); ok && src.Kind == config.KindSpark && catalog == "" {
+		catalog, schema = cat, sch
+	}
+	listed, err := hideDeniedRows(rows, src, catalog, schema)
 	if err != nil {
 		return fail(exitProblem, "%s: %v", src.Name, remote.Redact(err, src))
 	}
