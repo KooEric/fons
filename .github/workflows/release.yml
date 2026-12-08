@@ -87,11 +87,17 @@ jobs:
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
+        # A release made by hand on GitHub (Releases > Draft a new release, new tag) also
+        # pushes the tag; then the release exists already and only the files are added.
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "fons ${GITHUB_REF_NAME}" \
-            --generate-notes
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "fons ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
       # The Homebrew formula lives in this repository (Formula/fons.rb), so no separate tap
       # repository or token is needed: brew tap KooEric/fons https://github.com/KooEric/fons
       - name: update the Homebrew formula on main
