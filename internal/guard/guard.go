@@ -33,6 +33,9 @@ func Local(ctx context.Context, parse Parser, q string, srcs []config.Entry) err
 	if err := checkFunctions(refs, srcs); err != nil {
 		return err
 	}
+	if err := checkShows(refs, srcs); err != nil {
+		return err
+	}
 	if anyLimits(srcs) {
 		for _, p := range refs.Tables {
 			if err := checkLocalPath(p, srcs); err != nil {
@@ -55,6 +58,9 @@ func Remote(ctx context.Context, parse Parser, q string, src config.Entry, catal
 		return refuse(srcs, err)
 	}
 	if err := checkFunctions(refs, srcs); err != nil {
+		return err
+	}
+	if err := checkShows(refs, srcs); err != nil {
 		return err
 	}
 	for _, p := range refs.Tables {
@@ -151,6 +157,17 @@ func checkFunctions(refs engine.Refs, srcs []config.Entry) error {
 		return fmt.Errorf("policy of source %s: table function %s() is not allowed while a policy applies; read tables by name", strictest(srcs), f)
 	}
 	return nil
+}
+
+// checkShows refuses SHOW statements while a policy limits tables: SHOW TABLES, SHOW USERS
+// or SHOW GRANTS list what the engine holds, denied tables included, and name no table that
+// can be checked. fons tables and the list_tables tool list what the policy allows.
+func checkShows(refs engine.Refs, srcs []config.Entry) error {
+	if len(refs.Shows) == 0 || !anyLimits(srcs) {
+		return nil
+	}
+	return fmt.Errorf("policy of source %s: SHOW %s is not allowed while a policy limits tables; use fons tables (or list_tables) to see what the policy allows",
+		strictest(srcs), refs.Shows[0])
 }
 
 func checkLocalPath(p []string, srcs []config.Entry) error {

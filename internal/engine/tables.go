@@ -15,6 +15,9 @@ type Refs struct {
 	Tables [][]string
 	// Functions are the table functions it calls (read_parquet, postgres_query, ...).
 	Functions []string
+	// Shows are the SHOW statements it holds (SHOW TABLES, SHOW USERS, ...), by what they
+	// show. They list what the engine holds without naming a table that can be checked.
+	Shows []string
 	// Tree is DuckDB's parse tree of the statement (json_serialize_sql), for finer checks.
 	Tree any
 }
@@ -61,6 +64,13 @@ func (e *Engine) TablesIn(ctx context.Context, query string) (Refs, error) {
 			case "BASE_TABLE":
 				if p := tablePath(x); len(p) > 0 {
 					found = append(found, p)
+				}
+			case "SHOW_REF":
+				// DESCRIBE <table> carries its table as a subquery, walked below; a bare
+				// SHOW <thing> does not.
+				if x["query"] == nil {
+					name, _ := x["table_name"].(string)
+					refs.Shows = append(refs.Shows, strings.Trim(name, `"`))
 				}
 			case "TABLE_FUNCTION":
 				if f, ok := x["function"].(map[string]any); ok {

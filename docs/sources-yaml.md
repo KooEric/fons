@@ -103,7 +103,9 @@ How the tables of a query are found: fons parses the SQL with DuckDB's parser an
 table names, leaving out CTE names. When a policy limits tables or masks columns, SQL the
 parser cannot read (some engine-specific syntax) is refused, and so is any table function
 other than `range`, `generate_series` and `unnest`, since one could reach a source around the
-policy (`postgres_query`, `query_table`, Trino's `system.query`).
+policy (`postgres_query`, `query_table`, Trino's `system.query`). While a policy limits tables (`allow` or `deny`), `SHOW` statements (`SHOW TABLES`,
+`SHOW USERS`, `SHOW GRANTS`, ...) are refused too: they list what the engine holds, denied tables
+included. `fons tables` and the `list_tables` tool list what the policy allows.
 
 The policy limits what fons hands out; it is not a database permission. A person who can edit
 `sources.yaml` can change it, and someone with the password can connect without fons. Give

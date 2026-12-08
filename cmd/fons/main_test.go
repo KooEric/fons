@@ -305,6 +305,14 @@ func TestCatalog(t *testing.T) {
 	if code, _, _ := f.run("catalog", "nope"); code != 2 {
 		t.Error("unknown source")
 	}
+	// fons tables lists what catalog and list_tables list: not the denied tables.
+	if out := f.ok("tables", "wh"); strings.Contains(out, "hr.salaries") || !strings.Contains(out, "sales.orders") {
+		t.Errorf("tables shows a denied table:\n%s", out)
+	}
+	// SHOW <table> describes it: a denied table's columns stay hidden.
+	if code, out, errs := f.run("sql", "show wh.hr.salaries"); code == 0 || !strings.Contains(errs, "policy of source wh") {
+		t.Errorf("SHOW of a denied table: exit %d %s%s", code, out, errs)
+	}
 }
 
 func TestSQLAndPullRunOneSelectOnly(t *testing.T) {
