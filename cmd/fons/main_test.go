@@ -299,6 +299,9 @@ func TestCatalog(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.ok("catalog", "wh", "--schema", "hr", "--json")), &doc); err != nil || len(doc.Sources[0].Tables) != 0 {
 		t.Errorf("schema filter with a denied schema: %+v %v", doc, err)
 	}
+	if err := json.Unmarshal([]byte(f.ok("catalog", "wh", "--schema", "sales", "--json")), &doc); err != nil || len(doc.Sources[0].Tables) != 2 {
+		t.Errorf("schema filter with a denied schema: %+v %v", doc, err)
+	}
 	if code, _, _ := f.run("catalog", "nope"); code != 2 {
 		t.Error("unknown source")
 	}

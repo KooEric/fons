@@ -38,7 +38,7 @@ func cmdCatalog(ctx context.Context, args []string, w io.Writer) error {
 	rf := addRunFlags(fs)
 	asJSON := fs.Bool("json", false, "print one JSON document")
 	var schemas multiFlag
-	fs.Var(&schemas, "schema", "only this schema (repeatable); default every schema, or a remote source's own")
+	fs.Var(&schemas, "schema", "only this schema and the source's default one (repeatable); default every schema, or a remote source's own")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -141,6 +141,9 @@ func localTables(ctx context.Context, rf runFlags, s config.Entry, schemas []str
 	if err := e.Attach(ctx, s); err != nil {
 		return nil, err
 	}
+	if len(schemas) > 0 {
+		schemas = append(slices.Clone(schemas), guard.DefaultSchema(s))
+	}
 	q := fmt.Sprintf(`SELECT schema_name || '.' || table_name FROM duckdb_tables() WHERE database_name = %[1]s
 UNION SELECT schema_name || '.' || view_name FROM duckdb_views() WHERE database_name = %[1]s AND NOT internal`, engine.Quote(s.Name))
 	rows, err := e.DB().QueryContext(ctx, q)
@@ -167,7 +170,10 @@ func remoteTables(ctx context.Context, s config.Entry, schemas []string) ([]stri
 		return nil, "", "", err
 	}
 	defer c.Close()
-	lists := schemas
+	lists := slices.Clone(schemas)
+	if len(lists) > 0 && c.Schema != "" && !slices.ContainsFunc(lists, func(x string) bool { return strings.EqualFold(x, c.Schema) }) {
+		lists = append(lists, c.Schema) // a bare table name resolves to the default schema
+	}
 	if len(lists) == 0 {
 		// Trino, Presto and Spark list one schema by default: a Hive metastore can hold thousands.
 		def := ""

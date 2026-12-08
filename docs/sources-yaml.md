@@ -143,7 +143,7 @@ code (`sales.orders`) can be traced to the source that has it. arche reads it.
 
 `tables` are `schema.table`, without the tables the source's policy denies. `catalog` and
 `schema` are the defaults a bare name in that source's SQL resolves to. Only names are
-listed, never rows. Trino, Presto and Spark list their default schema unless `--schema` names
-others (a Hive metastore can hold thousands); Redshift, Snowflake and local databases list
+listed, never rows. `--schema` limits the listing to those schemas plus the source's default one. Without it
+Trino, Presto and Spark list their default schema only (a Hive metastore can hold thousands); Redshift, Snowflake and local databases list
 every schema. A source that cannot be reached keeps an `error` and the rest are still listed
 (exit 1).
