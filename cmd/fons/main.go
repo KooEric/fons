@@ -49,6 +49,7 @@ Usage:
                                                       save a full result to a file
   fons mcp [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask]
                                                       serve read-only tools to an AI agent (MCP, stdio)
+  fons catalog [<name>...] [--schema S] [--json]       which tables each source holds (for arche and other tools)
   fons log [--source S] [--since 24h] [-n 20] [--refused] [--surface mcp] [--json]
                                                       what was read, by whom, and what was refused
   fons version
@@ -125,6 +126,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdMCP(ctx, rest, os.Stdin, stdout, stderr)
 	case "log":
 		err = cmdLog(rest, stdout)
+	case "catalog":
+		err = cmdCatalog(ctx, rest, stdout)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "fons", version)
 	default:

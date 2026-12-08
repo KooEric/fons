@@ -397,7 +397,11 @@ func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schem
 			return nil, err
 		}
 		defer rows.Close()
-		return s.collect(rows, 10000)
+		m, err := s.collect(rows, 10000)
+		if err != nil {
+			return nil, err
+		}
+		return hideDenied(m, src, c.Catalog, c.Schema), nil
 	}
 	e, err := s.open(ctx, []config.Entry{src})
 	if err != nil {
@@ -409,7 +413,33 @@ FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name
 	if src.Kind == config.KindFiles {
 		q = fmt.Sprintf("SELECT column_name, column_type FROM (DESCRIBE %s)", engine.Ident(src.Name))
 	}
-	return s.rows(ctx, e, q, 10000)
+	m, err := s.rows(ctx, e, q, 10000)
+	if err != nil || src.Kind == config.KindFiles {
+		return m, err
+	}
+	return hideDenied(m, src, "", ""), nil
+}
+
+// hideDenied drops the tables a source's policy does not allow from a listing whose
+// first column is schema.table, so an agent is not offered what it may not read.
+func hideDenied(m map[string]any, src config.Entry, catalog, schema string) map[string]any {
+	cols, _ := m["columns"].([]string)
+	if !src.Policy.LimitsTables() || len(cols) == 0 || cols[0] != "table" {
+		return m
+	}
+	rows, _ := m["rows"].([][]any)
+	kept := rows[:0]
+	for _, r := range rows {
+		name, _ := r[0].(string)
+		if config.IsRemote(src.Kind) {
+			name = guard.RemoteName(src.Kind, catalog, schema, strings.Split(name, "."))
+		}
+		if guard.Table(src, name) == nil {
+			kept = append(kept, r)
+		}
+	}
+	m["rows"], m["row_count"] = kept, len(kept)
+	return m
 }
 
 // target parses <source>[.<schema>.<table>] and opens an engine for it.

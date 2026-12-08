@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -257,5 +259,47 @@ func TestPolicyAndLog(t *testing.T) {
 	}
 	if got := f.ok("log", "--since", "1h", "-n", "1", "--json"); strings.Count(got, "\n") != 1 || !strings.Contains(got, `"command":"pull"`) {
 		t.Errorf("last entry: %s", got)
+	}
+}
+
+func TestCatalog(t *testing.T) {
+	f := newFons(t)
+	f.write("events.csv", "id\n1\n")
+	f.ok("add", "events", "./events.csv")
+	db := filepath.Join(f.dir, "wh.duckdb")
+	conn, err := sql.Open("duckdb", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"CREATE SCHEMA sales", "CREATE TABLE sales.orders (id INT)", "CREATE SCHEMA hr",
+		"CREATE TABLE hr.salaries (id INT)", "CREATE VIEW sales.recent AS SELECT * FROM sales.orders"} {
+		if _, err := conn.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	f.ok("add", "wh", db)
+	path := filepath.Join(os.Getenv("FONS_HOME"), "sources.yaml")
+	b, _ := os.ReadFile(path)
+	yaml := strings.Replace(string(b), "kind: duckdb", "kind: duckdb\n        policy:\n            deny: [hr.*]", 1)
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var doc catalogDoc
+	if err := json.Unmarshal([]byte(f.ok("catalog", "--json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range doc.Sources {
+		got[s.Name] = s.Schema + "|" + strings.Join(s.Tables, ",")
+	}
+	if got["events"] != "|events" || got["wh"] != "main|sales.orders,sales.recent" {
+		t.Errorf("catalog: %v", got)
+	}
+	if err := json.Unmarshal([]byte(f.ok("catalog", "wh", "--schema", "hr", "--json")), &doc); err != nil || len(doc.Sources[0].Tables) != 0 {
+		t.Errorf("schema filter with a denied schema: %+v %v", doc, err)
+	}
+	if code, _, _ := f.run("catalog", "nope"); code != 2 {
+		t.Error("unknown source")
 	}
 }
