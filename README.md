@@ -1,0 +1,89 @@
+# fons
+
+**Query anything, from one binary.**
+
+fons registers a data source once and lets you query it, and join it with any other source,
+in one line of SQL. It is a single Go binary with DuckDB inside. There is no server and no
+daemon: each command starts, answers and exits.
+
+```bash
+fons add users ./exports/users.csv
+fons add shop  'postgres://app:${SHOP_PG_PASSWORD}@db.internal/shop'
+fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id = o.user_id group by 1"
+```
+
+> Status: early prototype (private). Files and local queries are tested on Linux in CI and here.
+> Postgres, MySQL and SQLite go through DuckDB extensions that download on first use and have
+> not yet been run against a live server.
+
+## Why
+
+- **Small.** `fons ls` peaks at 20 MB of memory and `fons sql "select 42"` at 54 MB. The
+  release binary is 76 MB (Linux amd64, stripped). CI fails if any of these passes its budget
+  (40 MB, 120 MB, 120 MB).
+- **Bounded.** Every query runs under a DuckDB memory limit, 1 GB by default (`--memory`);
+  past it DuckDB spills to disk instead of taking the machine. A `count(distinct)` over
+  30 million rows peaked at 311 MB with `--memory 256MB` and 573 MB with `--memory 4GB`.
+- **Safe to hand to an agent.** Databases are attached read-only. Columns that look personal
+  or secret (email, phone, password, token, address, ...) print as `•••` unless you pass
+  `--no-mask`. Output stops at 1,000 rows unless you ask for more. Passwords never go in the
+  config file: write `${VAR}` and fons reads the environment when the source is used.
+- **Only what you name.** A query opens connections only to the sources it mentions.
+
+## Install
+
+Build from source for now (needs Go 1.24+ and a C compiler, since DuckDB is linked in):
+
+```bash
+go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
+```
+
+A Homebrew tap and release binaries come with the first public release.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `fons add <name> <location> [--kind K] [--project]` | Register a source. The kind is detected from the location |
+| `fons ls [--json]` | List sources, their kind, scope and location |
+| `fons rm <name> [--project]` | Remove a source |
+| `fons test <name>` | Connect and read a little. Exit 0 ok, 1 problem, 2 could not run |
+| `fons tables <name>` | Tables with row estimates, or a file's columns and types |
+| `fons peek <name>[.<schema>.<table>] [-n 5]` | A few rows, sensitive columns masked |
+| `fons sql "<query>" [--format table\|csv\|json] [--max-rows N] [--no-mask]` | Run SQL. `-` reads the query from stdin |
+| `fons pull "<query or source.table>" -o out.parquet` | Save a whole result to `.parquet`, `.csv` or `.json` |
+
+Every command that queries takes `--memory` (default `1GB`, or `$FONS_MEMORY`) and `--threads`.
+
+## Sources
+
+| Location | Kind |
+|---|---|
+| `./data/*.csv`, `.tsv`, `.json`, `.jsonl`, `.parquet`, `.xlsx`, also `s3://`, `gs://`, `https://` | `files` |
+| a folder ending in `/` | `files`, Parquet read recursively |
+| `postgres://user:${VAR}@host/db` | `postgres` |
+| `mysql://user:${VAR}@host/db` | `mysql` |
+| `./app.sqlite`, `./app.db` | `sqlite` |
+| `./local.duckdb` | `duckdb` |
+
+Sources are saved in `~/.config/fons/sources.yaml`; `.fons/sources.yaml` in a project wins over
+it. The format is public, so other tools can read the same sources:
+[docs/sources-yaml.md](docs/sources-yaml.md).
+
+Planned next: Snowflake and Flight SQL (ADBC Go drivers), Spark (Spark Connect), BigQuery,
+Databricks, Google Sheets, and `fons mcp`, a read-only MCP server for agents.
+
+## Part of a family
+
+fons is the "connect" step of a small family built around one idea: check what AI changed
+in your code and data before you trust it.
+
+| Tool | Job |
+|---|---|
+| **fons** | Reach any source and look at it, read-only |
+| [de-arsenal](https://github.com/KooEric/de-arsenal) | Collect, transform and publish on a schedule; resume without duplicates; `libra` diffs what a SQL change does to the data |
+| [arche](https://github.com/KooEric/arche) | Map where a code change reaches, down to columns |
+
+## License
+
+Apache-2.0

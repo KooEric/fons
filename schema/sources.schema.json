@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/KooEric/fons/schema/sources.schema.json",
+  "title": "fons sources.yaml, version 1",
+  "type": "object",
+  "required": ["version", "sources"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "sources": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,62}$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["kind", "url"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "enum": ["files", "postgres", "mysql", "sqlite", "duckdb"] },
+          "url": {
+            "type": "string",
+            "description": "Location. Secrets appear only as ${VAR} references, read from the environment at use time."
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,153 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fons runs the CLI in-process with its own empty config home.
+type fons struct {
+	t   *testing.T
+	dir string
+}
+
+func newFons(t *testing.T) *fons {
+	t.Helper()
+	t.Setenv("FONS_HOME", t.TempDir())
+	dir := t.TempDir()
+	t.Chdir(dir)
+	return &fons{t: t, dir: dir}
+}
+
+func (f *fons) run(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(args, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func (f *fons) ok(args ...string) string {
+	f.t.Helper()
+	code, out, errs := f.run(args...)
+	if code != 0 {
+		f.t.Fatalf("fons %s: exit %d\n%s%s", strings.Join(args, " "), code, out, errs)
+	}
+	return out
+}
+
+func (f *fons) write(name, body string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, name), []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestAddQueryJoinAcrossFiles(t *testing.T) {
+	f := newFons(t)
+	f.write("users.csv", "id,email,plan\n1,a@x.com,pro\n2,b@y.com,free\n")
+	f.write("orders.jsonl", "{\"user_id\":1,\"amount\":10.5}\n{\"user_id\":1,\"amount\":4}\n{\"user_id\":2,\"amount\":1}\n")
+	f.ok("add", "users", "./users.csv")
+	f.ok("add", "orders", "./orders.jsonl")
+
+	out := f.ok("sql", "--format", "csv", "select u.plan, sum(o.amount) as total from users u join orders o on o.user_id = u.id group by 1 order by 1")
+	if out != "plan,total\nfree,1\npro,14.5\n" {
+		t.Fatalf("got %q", out)
+	}
+
+	ls := f.ok("ls")
+	if !strings.Contains(ls, "users") || !strings.Contains(ls, "orders") {
+		t.Fatal(ls)
+	}
+	if !strings.Contains(f.ok("test", "users"), "ok  users") {
+		t.Fatal("test")
+	}
+}
+
+func TestSensitiveColumnsMaskedByDefault(t *testing.T) {
+	f := newFons(t)
+	f.write("users.csv", "id,email,plan\n1,a@x.com,pro\n")
+	f.ok("add", "users", "users.csv")
+	code, out, errs := f.run("peek", "users")
+	if code != 0 || strings.Contains(out, "a@x.com") || !strings.Contains(errs, "masked: email") {
+		t.Fatalf("peek leaked or failed: %d %q %q", code, out, errs)
+	}
+	if !strings.Contains(f.ok("peek", "users", "--no-mask"), "a@x.com") {
+		t.Fatal("--no-mask must show the value")
+	}
+	if out := f.ok("sql", "--format", "json", "select * from users"); out != "{\"id\":1,\"email\":\"•••\",\"plan\":\"pro\"}\n" {
+		t.Fatalf("json keeps column order and masks: %q", out)
+	}
+}
+
+func TestMaxRowsStopsPrinting(t *testing.T) {
+	f := newFons(t)
+	code, out, errs := f.run("sql", "--max-rows", "3", "--format", "csv", "select * from range(10)")
+	if code != 0 || strings.Count(out, "\n") != 4 || !strings.Contains(errs, "stopped at 3 rows") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+}
+
+func TestPullWritesWholeResult(t *testing.T) {
+	f := newFons(t)
+	f.ok("pull", "select * from range(5000)", "-o", "out.parquet")
+	if out := f.ok("sql", "--format", "csv", "select count(*) as n from 'out.parquet'"); out != "n\n5000\n" {
+		t.Fatal(out)
+	}
+	if _, err := os.Stat("out.parquet.fons-tmp"); !os.IsNotExist(err) {
+		t.Fatal("temp file left behind")
+	}
+}
+
+func TestPasswordInURLIsRefused(t *testing.T) {
+	f := newFons(t)
+	code, _, errs := f.run("add", "shop", "postgres://app:hunter2@db/shop")
+	if code != exitError || !strings.Contains(errs, "${VAR}") {
+		t.Fatalf("%d %q", code, errs)
+	}
+	f.ok("add", "shop", "postgres://app:${SHOP_PW}@db/shop")
+	home := os.Getenv("FONS_HOME")
+	b, _ := os.ReadFile(filepath.Join(home, "sources.yaml"))
+	if strings.Contains(string(b), "hunter2") || !strings.Contains(string(b), "${SHOP_PW}") {
+		t.Fatal(string(b))
+	}
+}
+
+func TestUnsetSecretIsAProblemNotACrash(t *testing.T) {
+	f := newFons(t)
+	f.ok("add", "shop", "postgres://app:${FONS_T_NOT_SET}@db/shop")
+	code, _, errs := f.run("test", "shop")
+	if code != exitProblem || !strings.Contains(errs, "FONS_T_NOT_SET is not set") {
+		t.Fatalf("%d %q", code, errs)
+	}
+}
+
+func TestQueryWithoutSourcesDoesNotConnect(t *testing.T) {
+	f := newFons(t)
+	// An unreachable database is registered but never named: the query must not try to reach it.
+	f.ok("add", "far", "postgres://app@unreachable.invalid/shop")
+	if out := f.ok("sql", "--format", "csv", "select 42 as answer"); out != "answer\n42\n" {
+		t.Fatal(out)
+	}
+}
+
+func TestProjectScope(t *testing.T) {
+	f := newFons(t)
+	f.write("a.csv", "x\n1\n")
+	f.ok("add", "a", "a.csv", "--project")
+	if _, err := os.Stat(filepath.Join(".fons", "sources.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.ok("ls"), "project") {
+		t.Fatal("scope")
+	}
+	f.ok("rm", "a", "--project")
+}
+
+func TestUnknownCommandExits2(t *testing.T) {
+	f := newFons(t)
+	if code, _, _ := f.run("frobnicate"); code != exitError {
+		t.Fatal(code)
+	}
+}
