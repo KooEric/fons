@@ -15,6 +15,7 @@ import (
 
 	"github.com/KooEric/fons/internal/config"
 	"github.com/KooEric/fons/internal/engine"
+	"github.com/KooEric/fons/internal/mcp"
 	"github.com/KooEric/fons/internal/output"
 )
 
@@ -38,6 +39,8 @@ Usage:
   fons peek <name>[.<schema>.<table>] [-n 5]          show a few rows, sensitive columns masked
   fons sql "<query>" [--format table|csv|json] [--max-rows 1000] [--no-mask]
   fons pull "<query>" -o <file.parquet|.csv|.json>   save a full result to a file
+  fons mcp [--memory 1GB] [--timeout 60s] [--max-rows 1000] [--no-mask]
+                                                      serve read-only tools to an AI agent (MCP, stdio)
   fons version
 
 Locations:
@@ -92,6 +95,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdSQL(ctx, rest, stdout, stderr)
 	case "pull":
 		err = cmdPull(ctx, rest, stdout)
+	case "mcp":
+		err = cmdMCP(ctx, rest, os.Stdin, stdout, stderr)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "fons", version)
 	default:
@@ -528,5 +533,29 @@ func cmdPull(ctx context.Context, args []string, w io.Writer) error {
 	}
 	n, _ := res.RowsAffected()
 	fmt.Fprintf(w, "wrote %d rows to %s in %.1fs\n", n, *out, time.Since(start).Seconds())
+	return nil
+}
+
+func cmdMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	memory := fs.String("memory", envOr("FONS_MEMORY", "1GB"), "DuckDB memory limit per call")
+	timeout := fs.Duration("timeout", 60*time.Second, "longest a call may run")
+	maxRows := fs.Int("max-rows", 1000, "most rows one call may return")
+	noMask := fs.Bool("no-mask", false, "show sensitive columns to the agent")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 {
+		return fail(exitError, "usage: fons mcp [--memory 1GB] [--timeout 60s] [--max-rows 1000] [--no-mask]")
+	}
+	if _, err := config.LoadAll(); err != nil { // refuse to start on a broken sources.yaml
+		return fail(exitError, "%v", err)
+	}
+	fmt.Fprintln(stderr, "fons mcp: serving read-only tools on stdio")
+	srv := mcp.New(mcp.Options{Version: version, MemoryLimit: *memory, Timeout: *timeout, MaxRows: *maxRows, NoMask: *noMask})
+	if err := srv.Serve(ctx, stdin, stdout); err != nil {
+		return fail(exitError, "%v", err)
+	}
 	return nil
 }

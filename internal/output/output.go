@@ -37,11 +37,12 @@ type Result struct {
 	Masked    []string
 }
 
-// Print writes rows in the chosen format. It reads at most MaxRows+1 rows, so a huge result is never held in memory.
-func Print(w io.Writer, rows *sql.Rows, o Options) (Result, error) {
+// Collect reads at most MaxRows rows (all when 0), masking sensitive columns unless NoMask.
+// It stops reading at the limit, so a huge result is never held in memory.
+func Collect(rows *sql.Rows, o Options) ([]string, [][]any, Result, error) {
 	cols, err := rows.Columns()
 	if err != nil {
-		return Result{}, err
+		return nil, nil, Result{}, err
 	}
 	var res Result
 	mask := make([]bool, len(cols))
@@ -65,7 +66,7 @@ func Print(w io.Writer, rows *sql.Rows, o Options) (Result, error) {
 			break
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return res, err
+			return nil, nil, res, err
 		}
 		row := make([]any, len(cols))
 		for i, v := range vals {
@@ -78,9 +79,18 @@ func Print(w io.Writer, rows *sql.Rows, o Options) (Result, error) {
 		data = append(data, row)
 	}
 	if err := rows.Err(); err != nil {
-		return res, err
+		return nil, nil, res, err
 	}
 	res.Rows = len(data)
+	return cols, data, res, nil
+}
+
+// Print writes rows in the chosen format, after Collect.
+func Print(w io.Writer, rows *sql.Rows, o Options) (Result, error) {
+	cols, data, res, err := Collect(rows, o)
+	if err != nil {
+		return res, err
+	}
 	switch o.Format {
 	case "csv":
 		err = writeCSV(w, cols, data)
@@ -93,6 +103,9 @@ func Print(w io.Writer, rows *sql.Rows, o Options) (Result, error) {
 	}
 	return res, err
 }
+
+// JSONValue is how a cell appears in JSON output: JSON-native types kept, the rest as text.
+func JSONValue(v any) any { return jsonValue(v) }
 
 func text(v any) string {
 	switch x := v.(type) {

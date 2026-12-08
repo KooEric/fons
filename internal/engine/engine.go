@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	_ "github.com/duckdb/duckdb-go/v2"
+	duckdb "github.com/duckdb/duckdb-go/v2"
 
 	"github.com/KooEric/fons/internal/config"
 )
@@ -157,3 +157,141 @@ func Quote(s string) string { return quote(s) }
 
 // Ident is exported for callers building SQL with identifiers.
 func Ident(s string) string { return ident(s) }
+
+// Lockdown forbids, for the rest of this engine's life, any file or network access
+// beyond the sources already attached: no new ATTACH, no INSTALL, no reading or writing
+// other paths, and no changing these settings back. File sources keep working because
+// their folders are allowed.
+func (e *Engine) Lockdown(ctx context.Context, sources []config.Entry) error {
+	var dirs []string
+	for _, s := range sources {
+		if s.Kind != config.KindFiles || !e.attached[s.Name] {
+			continue
+		}
+		loc, err := config.Expand(s.URL)
+		if err != nil {
+			return err
+		}
+		dirs = append(dirs, quote(globRoot(loc)))
+	}
+	stmts := []string{}
+	if len(dirs) > 0 {
+		stmts = append(stmts, "SET allowed_directories = ["+strings.Join(dirs, ", ")+"]")
+	}
+	stmts = append(stmts,
+		"SET enable_external_access = false",
+		"SET autoinstall_known_extensions = false",
+		"SET lock_configuration = true",
+	)
+	for _, s := range stmts {
+		if _, err := e.db.ExecContext(ctx, s); err != nil {
+			return fmt.Errorf("%s: %w", s, err)
+		}
+	}
+	return nil
+}
+
+// globRoot is the folder a file location reads from: the part before any glob character.
+func globRoot(loc string) string {
+	if i := strings.IndexAny(loc, "*?[{"); i >= 0 {
+		loc = loc[:i]
+	}
+	if j := strings.LastIndex(loc, "/"); j >= 0 {
+		return loc[:j+1]
+	}
+	return "./"
+}
+
+// ErrNotReadOnly is returned for any statement that is not a single SELECT.
+var ErrNotReadOnly = fmt.Errorf("only a single SELECT statement is allowed")
+
+// CheckSelect prepares the query and refuses it unless it is exactly one SELECT.
+// Preparing binds the query, so unknown tables and columns are reported here too.
+func (e *Engine) CheckSelect(ctx context.Context, query string) error {
+	conn, err := e.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return conn.Raw(func(dc any) error {
+		c, ok := dc.(*duckdb.Conn)
+		if !ok {
+			return fmt.Errorf("unexpected driver connection %T", dc)
+		}
+		// Prepare, not PrepareContext: PrepareContext runs every statement but the last
+		// while preparing, and Prepare refuses more than one statement outright.
+		if n := countStatements(query); n != 1 {
+			return ErrNotReadOnly
+		}
+		s, err := c.Prepare(query)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		st, ok := s.(*duckdb.Stmt)
+		if !ok {
+			return fmt.Errorf("unexpected statement %T", s)
+		}
+		t, err := st.StatementType()
+		if err != nil {
+			return err
+		}
+		if t != duckdb.STATEMENT_TYPE_SELECT {
+			return ErrNotReadOnly
+		}
+		return nil
+	})
+}
+
+// countStatements counts statements the way DuckDB splits them, without running any.
+func countStatements(query string) int {
+	n := 0
+	for _, part := range splitStatements(query) {
+		if strings.TrimSpace(part) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// splitStatements splits on semicolons outside quotes and comments.
+func splitStatements(q string) []string {
+	var parts []string
+	var b strings.Builder
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		switch {
+		case c == '\'' || c == '"':
+			j := i + 1
+			for j < len(q) {
+				if q[j] == c {
+					if j+1 < len(q) && q[j+1] == c {
+						j += 2
+						continue
+					}
+					break
+				}
+				j++
+			}
+			b.WriteString(q[i:min(j+1, len(q))])
+			i = j
+		case c == '-' && i+1 < len(q) && q[i+1] == '-':
+			for i < len(q) && q[i] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(q) && q[i+1] == '*':
+			end := strings.Index(q[i+2:], "*/")
+			if end < 0 {
+				i = len(q)
+			} else {
+				i += end + 3
+			}
+		case c == ';':
+			parts = append(parts, b.String())
+			b.Reset()
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return append(parts, b.String())
+}

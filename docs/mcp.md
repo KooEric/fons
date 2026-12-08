@@ -1,0 +1,67 @@
+# fons mcp: read-only data access for AI agents
+
+`fons mcp` serves the sources in `sources.yaml` to an AI agent over the
+[Model Context Protocol](https://modelcontextprotocol.io) on stdio. It is the same binary;
+there is nothing else to install.
+
+## Tools
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `list_sources` | none | name and kind of every source (never the URL or secrets) |
+| `list_tables` | `source` | tables with row estimates, or a file source's columns |
+| `describe` | `table` (`shop.public.orders`, or `sales` for files) | columns, types, nullability |
+| `peek` | `table`, `rows` (default 5, at most 50) | sample rows |
+| `query` | `sql`, `max_rows` (default 200) | `{columns, rows, row_count, truncated, masked_columns}` |
+
+All five are marked read-only (`readOnlyHint`).
+
+## What the agent cannot do
+
+Each call opens a fresh in-process DuckDB, attaches only the sources it names (read-only),
+and then locks it:
+
+- **One SELECT only.** Anything else (`CREATE`, `COPY`, `ATTACH`, `INSTALL`, `SET`,
+  `PRAGMA ... =`, several statements) is refused before it runs.
+- **No files or network beyond the sources.** External access is turned off and the
+  configuration is locked, so `read_csv('/etc/passwd')` or a new `ATTACH` fails. File sources
+  still work because their folders are the only ones allowed.
+- **Masked columns.** Columns that look personal or secret (email, phone, password, token,
+  address, ...) come back as `•••`. Only the person starting the server can turn this off,
+  with `fons mcp --no-mask`.
+- **Capped results.** At most `--max-rows` rows per call (default 1,000), a memory limit per
+  call (`--memory`, default 1 GB) and a time limit (`--timeout`, default 60 s).
+- **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
+  from every error message.
+
+Calls run one at a time, so memory stays bounded: the server idles at about 20 MB and a
+small query peaks around 75 MB (Linux amd64).
+
+## Connect it
+
+**Claude Code**
+
+```bash
+claude mcp add fons -- /absolute/path/to/fons mcp
+```
+
+**Claude Desktop** (`claude_desktop_config.json`), Cursor and other clients that start a
+stdio server:
+
+```json
+{
+  "mcpServers": {
+    "fons": {
+      "command": "/absolute/path/to/fons",
+      "args": ["mcp"],
+      "env": { "SHOP_PG_PASSWORD": "..." }
+    }
+  }
+}
+```
+
+Desktop apps do not inherit your shell's environment, so a `${VAR}` that a source needs
+must be set in `env` there (which stores it in that file), or the source fails with
+"environment variable ... is not set". File sources need nothing.
+
+Then ask the agent, for example: "Which plan has the most orders this month? Use fons."

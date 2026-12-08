@@ -282,3 +282,14 @@ func checkQuerySecret(u *url.URL) error {
 	}
 	return nil
 }
+
+// SecretValues returns the environment values a location refers to, so error messages can hide them.
+func SecretValues(s string) []string {
+	var out []string
+	for _, m := range envRe.FindAllStringSubmatch(s, -1) {
+		if v, ok := os.LookupEnv(m[1]); ok && len(v) >= 3 {
+			out = append(out, v)
+		}
+	}
+	return out
+}
