@@ -10,8 +10,13 @@ import (
 	"strings"
 )
 
-// Split splits on semicolons outside quotes and comments. Comments are dropped.
-func Split(q string) []string {
+// Split splits on semicolons outside quotes and comments. Comments are dropped. Quotes
+// close the standard SQL way: a doubled quote stays inside.
+func Split(q string) []string { return split(q, false) }
+
+// split with backslash set also reads \' inside quotes as an escaped quote, the way
+// Redshift, Snowflake, Spark and MySQL do.
+func split(q string, backslash bool) []string {
 	var parts []string
 	var b strings.Builder
 	for i := 0; i < len(q); i++ {
@@ -20,6 +25,10 @@ func Split(q string) []string {
 		case c == '\'' || c == '"' || c == '`':
 			j := i + 1
 			for j < len(q) {
+				if backslash && q[j] == '\\' {
+					j += 2
+					continue
+				}
 				if q[j] == c {
 					if j+1 < len(q) && q[j+1] == c {
 						j += 2
@@ -65,14 +74,23 @@ func Count(q string) int {
 	return n
 }
 
-var quoted = regexp.MustCompile("'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`")
+var (
+	quoted          = regexp.MustCompile("'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`")
+	quotedBackslash = regexp.MustCompile("'(?:[^'\\\\]|\\\\.|'')*'|\"(?:[^\"\\\\]|\\\\.|\"\")*\"|`(?:[^`]|``)*`")
+)
 
 // Words returns the lower-case bare words of q, with comments, string literals and
 // quoted identifiers removed, so a word inside 'text' or "a name" never counts.
-func Words(q string) []string {
+func Words(q string) []string { return words(q, false) }
+
+func words(q string, backslash bool) []string {
+	re := quoted
+	if backslash {
+		re = quotedBackslash
+	}
 	var out []string
-	for _, part := range Split(q) {
-		part = quoted.ReplaceAllString(part, " ")
+	for _, part := range split(q, backslash) {
+		part = re.ReplaceAllString(part, " ")
 		for _, w := range wordRe.FindAllString(part, -1) {
 			out = append(out, strings.ToLower(w))
 		}
@@ -99,11 +117,27 @@ var writes = []string{
 
 // CheckReadOnly accepts exactly one statement that starts with a read-only keyword and has
 // no writing keyword anywhere. The READ ONLY transaction is the second line of defence.
+// Engines differ on whether a backslash escapes a quote ('a\” is one string in Spark and
+// Redshift, and a string followed by a quote in Trino), so the text must pass read both ways:
+// otherwise a write could hide in what one reading takes for a string.
 func CheckReadOnly(q string) error {
-	if Count(q) != 1 {
+	if err := checkReadOnly(q, false); err != nil {
+		return err
+	}
+	return checkReadOnly(q, true)
+}
+
+func checkReadOnly(q string, backslash bool) error {
+	n := 0
+	for _, part := range split(q, backslash) {
+		if strings.TrimSpace(part) != "" {
+			n++
+		}
+	}
+	if n != 1 {
 		return ErrNotReadOnly
 	}
-	words := Words(q)
+	words := words(q, backslash)
 	if len(words) == 0 || !slices.Contains(leading, words[0]) {
 		return ErrNotReadOnly
 	}

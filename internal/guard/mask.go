@@ -12,7 +12,9 @@ import (
 // so a query may name a masked column only as a plain item of a select list, where it
 // keeps its name. Filtering, joining, computing on or renaming it is refused, and so are
 // the SQL forms that can rename columns without naming them (UNION, column aliases on a
-// table, RENAME/REPLACE/COLUMNS on *, PIVOT, a whole row as a value).
+// table or a CTE, RENAME/REPLACE/COLUMNS on *, PIVOT, a whole row as a value, a column
+// by position). Inside a subquery used as a value (scalar, IN, EXISTS, ARRAY) the result
+// column takes another name, so there a masked column may not be named at all.
 func checkMasked(refs engine.Refs, srcs []config.Entry) error {
 	masked := map[string]bool{}
 	for _, c := range config.MaskColumns(srcs...) {
@@ -29,9 +31,10 @@ func checkMasked(refs engine.Refs, srcs []config.Entry) error {
 
 type maskWalk struct {
 	masked map[string]bool
-	names  map[string]bool // table names and aliases: a bare reference to one is a whole row
+	names  map[string]bool // table names and aliases: a reference to one is a whole row
 	source string
 	err    error
+	inExpr int // depth of subqueries used as values, where no masked column may be named
 }
 
 func (m *maskWalk) fail(format string, a ...any) {
@@ -89,6 +92,41 @@ func (m *maskWalk) node(x map[string]any) {
 		m.fail("renaming a table's columns (AS t(a, b)) is not allowed while columns are masked")
 		return
 	}
+	if aliases, ok := x["aliases"].([]any); ok && len(aliases) > 0 && (x["query"] != nil || x["query_node"] != nil) {
+		m.fail("renaming a CTE's columns (WITH c(a, b) AS ...) is not allowed while columns are masked")
+		return
+	}
+	if using, ok := x["using_columns"].([]any); ok {
+		for _, u := range using {
+			if c, _ := u.(string); m.masked[strings.ToLower(c)] {
+				m.fail("column %s is masked; it may not be joined on (USING)", c)
+				return
+			}
+		}
+	}
+	if x["class"] == "POSITIONAL_REFERENCE" {
+		m.fail("columns by position (#1) are not allowed while columns are masked")
+		return
+	}
+	if x["type"] == "ORDER_MODIFIER" {
+		orders, _ := x["orders"].([]any)
+		for _, o := range orders {
+			om, _ := o.(map[string]any)
+			e, _ := om["expression"].(map[string]any)
+			if e["class"] == "CONSTANT" || e["class"] == "STAR" {
+				m.fail("ORDER BY a position or ALL is not allowed while columns are masked; order by column names")
+				return
+			}
+		}
+	}
+	if x["class"] == "SUBQUERY" {
+		m.inExpr++
+		for _, c := range x {
+			m.walk(c)
+		}
+		m.inExpr--
+		return
+	}
 	if x["class"] == "STAR" {
 		if nonEmpty(x["rename_list"]) || nonEmpty(x["replace_list"]) || x["columns"] == true || x["expr"] != nil {
 			m.fail("RENAME, REPLACE and COLUMNS() on * are not allowed while columns are masked")
@@ -103,7 +141,7 @@ func (m *maskWalk) node(x map[string]any) {
 				m.fail("column %s is masked; it may only be selected as it is, not filtered, computed on or renamed", last)
 				return
 			}
-			if len(names) == 1 && m.names[strings.ToLower(last)] {
+			if m.names[strings.ToLower(last)] {
 				m.fail("%s is a whole row, which would show masked columns", last)
 				return
 			}
@@ -132,7 +170,7 @@ func (m *maskWalk) node(x map[string]any) {
 // plainMasked reports a select item that is a masked column kept under its own name.
 func (m *maskWalk) plainMasked(v any) bool {
 	x, ok := v.(map[string]any)
-	if !ok || x["class"] != "COLUMN_REF" {
+	if !ok || m.inExpr > 0 || x["class"] != "COLUMN_REF" {
 		return false
 	}
 	names, _ := x["column_names"].([]any)

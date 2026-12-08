@@ -29,7 +29,7 @@ sources:
 | File | Scope |
 |---|---|
 | `$FONS_HOME/sources.yaml`, else `$XDG_CONFIG_HOME/fons/sources.yaml`, else `~/.config/fons/sources.yaml` | global |
-| `.fons/sources.yaml` in the working directory | project; a name here wins over the same name in the global file |
+| `.fons/sources.yaml` in the working directory | project; a name here wins over the same name in the global file, but never loosens its `policy` (see below) |
 
 fons writes both files with mode `0600`.
 
@@ -95,7 +95,7 @@ A source may carry a `policy`, written by hand. fons applies it to `fons sql`, `
 |---|---|
 | `allow` | Only these tables may be read. Patterns are `schema.table`, with `*` and `?` inside a part, compared from the right: `sales.*` matches `sales.orders` and `hive.sales.orders`. Trino and Presto may name the catalog (`hive.sales.*`). A table without a schema gets the source's default one (Postgres `public`, DuckDB and SQLite `main`, MySQL the URL's database, remote kinds their URL's schema). |
 | `deny` | These tables may never be read. Same patterns; deny wins. |
-| `mask` | Column names shown as `•••` in every answer, besides those fons masks by name. A query may select such a column only as it is: filtering, grouping, computing on or renaming it is refused, and so are forms that rename columns without naming them (`UNION`, `AS t(a, b)`, `* RENAME`, `COLUMNS()`, `PIVOT`, a whole row as a value). `fons pull` refuses to write it. |
+| `mask` | Column names shown as `•••` in every answer, besides those fons masks by name. A query may select such a column only as it is: filtering, grouping, computing on or renaming it is refused, and so are forms that rename columns without naming them (`UNION`, `AS t(a, b)`, `WITH c(a, b)`, `* RENAME`, `COLUMNS()`, `PIVOT`, a whole row as a value, `#1`, `ORDER BY 2`, `JOIN ... USING`). Inside a subquery used as a value (`(SELECT ...)`, `IN (SELECT ...)`, `ARRAY(SELECT ...)`) it may not be named at all. `fons pull` refuses to write it. |
 | `max_rows` | At most this many rows per answer of `sql`, `peek` and MCP tools, below `--max-rows`. |
 | `max_scan_rows` | `redshift`, `trino`, `presto` only. Before running, fons asks the engine for the plan (`EXPLAIN`, which runs nothing) and refuses when the estimated rows read pass this. Trino: `EXPLAIN (TYPE IO, FORMAT JSON)`; Presto and Redshift: the scan estimates of the text plan. A table without statistics has no estimate, so the query is refused. |
 
@@ -110,7 +110,13 @@ The policy limits what fons hands out; it is not a database permission. A person
 agents fons (`fons mcp`), and give fons an account that can only read. `files` sources take
 `mask` and `max_rows` only.
 
-Readers that do not apply `policy` yet (de-arsenal today) read the source as before.
+A project file (`.fons/sources.yaml`) lives in a repository that others, or an agent, can
+write to. When it names a source the global file also names with a `policy`, the global policy
+stays: the project's `deny` and `mask` add to it, the smaller `max_rows` and `max_scan_rows`
+win, and the global `allow` list is kept.
+
+de-arsenal (from the release after 1.1.0) refuses a source whose policy has `allow`, `deny` or
+`mask`, since it connects to the database itself and cannot keep those rules.
 
 ## Audit record
 
