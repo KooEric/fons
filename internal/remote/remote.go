@@ -66,7 +66,7 @@ type Target struct {
 // readonly_tx=false in the query string turns off the READ ONLY transaction, for a server
 // that refuses explicit transactions; the single read-only statement check still applies.
 func Resolve(src config.Entry) (Target, error) {
-	loc, err := config.Expand(src.URL)
+	loc, err := config.ExpandEntry(src)
 	if err != nil {
 		return Target{}, fmt.Errorf("source %s: %w", src.Name, err)
 	}

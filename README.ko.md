@@ -28,6 +28,10 @@ fons pull --on wh "select * from sales.orders" -o orders.parquet
 
 AI 에이전트에는 `fons mcp`로 읽기 전용 도구 다섯 개(`list_sources`, `list_tables`, `describe`, `peek`, `query`)를 제공합니다. SELECT 한 문장만 실행되고, 등록한 소스 밖의 파일·네트워크 접근은 잠기며, 민감 컬럼은 가려지고 결과 행 수는 제한됩니다. 설정 방법은 [docs/mcp.md](docs/mcp.md)를 보세요.
 
+원격으로 쓰려면 `fons mcp --http 127.0.0.1:8765`로 같은 도구를 MCP Streamable HTTP로 엽니다. 앞에 Cloudflare Tunnel + Access(또는 OAuth 제공자)를 두면 로그인한 사람마다 `server.yaml`에 적은 소스만 보이고, 모든 호출이 이름과 함께 기록됩니다. 로그인 설정이 없으면 이 컴퓨터에서만 접속됩니다. 가이드: [docs/remote-mcp.md](docs/remote-mcp.md)
+
+프로젝트의 `.fons/sources.yaml`은 내용을 확인하고 `fons trust`를 실행한 뒤에만 `${VAR}` 비밀값을 쓸 수 있습니다(파일이 바뀌면 다시 실행). 저장소 파일이 비밀값을 엉뚱한 호스트로 보내지 못하게 하기 위해서입니다. `fons sql`과 `fons pull`도 이제 SELECT 한 문장만 실행합니다.
+
 ```bash
 claude mcp add fons -- /절대/경로/fons mcp
 ```

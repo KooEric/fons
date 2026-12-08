@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/KooEric/fons/internal/audit"
+	"github.com/KooEric/fons/internal/auth"
 	"github.com/KooEric/fons/internal/config"
 	"github.com/KooEric/fons/internal/engine"
 	"github.com/KooEric/fons/internal/guard"
@@ -49,8 +52,11 @@ Usage:
                                                       save a full result to a file
   fons mcp [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask]
                                                       serve read-only tools to an AI agent (MCP, stdio)
+  fons mcp --http 127.0.0.1:8765 [--config server.yaml]
+                                                      serve them remotely (MCP Streamable HTTP, sign-in per server.yaml)
+  fons trust [--revoke]                               allow this project's .fons/sources.yaml to use ${VAR} secrets
   fons catalog [<name>...] [--schema S] [--json]       which tables each source holds (for arche and other tools)
-  fons log [--source S] [--since 24h] [-n 20] [--refused] [--surface mcp] [--json]
+  fons log [--source S] [--user U] [--since 24h] [-n 20] [--refused] [--surface mcp] [--json]
                                                       what was read, by whom, and what was refused
   fons version
 
@@ -70,7 +76,9 @@ Databases are attached read-only. Every query runs with a memory limit (--memory
 --threads N (default all cores; FONS_THREADS). Past the limit DuckDB spills to disk.
 Redshift, Trino, Presto, Snowflake and Spark run the query themselves, in their own SQL: one read-only
 statement, inside a READ ONLY transaction where the engine has one. Results stream back and stop at --max-rows.
-Sources live in ~/.config/fons/sources.yaml, and .fons/sources.yaml in a project wins over it.
+Sources live in ~/.config/fons/sources.yaml, and .fons/sources.yaml in a project wins over it. A project
+file may use ${VAR} only after you read it and run fons trust (again after any change), so a repository
+cannot send your secrets to a host of its choosing. sql and pull run a single SELECT only.
 
 A source may carry a policy (sources.yaml, by hand): allow / deny tables, mask columns, max_rows, and
 max_scan_rows (Redshift, Trino, Presto: refuse when EXPLAIN estimates more rows read). It applies to sql,
@@ -128,6 +136,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdLog(rest, stdout)
 	case "catalog":
 		err = cmdCatalog(ctx, rest, stdout)
+	case "trust":
+		err = cmdTrust(rest, stdout)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "fons", version)
 	default:
@@ -225,9 +235,31 @@ func cmdAdd(args []string, w io.Writer) error {
 		return fail(exitError, "%v", err)
 	}
 	_, existed := f.Sources[name]
+	// The project file may be trusted as a whole after this write only if nothing else in
+	// it needed trust that it does not already have.
+	othersOK := !*project || config.IsTrusted(path)
+	if !othersOK {
+		othersOK = true
+		for n, src := range f.Sources {
+			if n != name && config.UsesEnv(src.URL) {
+				othersOK = false
+			}
+		}
+	}
 	f.Sources[name] = config.Source{Kind: k, URL: loc}
 	if err := config.Write(path, f); err != nil {
 		return fail(exitError, "%v", err)
+	}
+	if *project && config.UsesEnv(loc) {
+		// You wrote this entry yourself, so the file as it is now is yours to trust; if it
+		// held entries you have not checked, trust it by hand after reading it.
+		if othersOK {
+			if err := config.Trust(path); err != nil {
+				return fail(exitError, "%v", err)
+			}
+		} else {
+			fmt.Fprintf(w, "%s uses ${VAR}: read %s, then run `fons trust` so fons expands it there\n", name, path)
+		}
 	}
 	verb := "added"
 	if existed {
@@ -598,6 +630,9 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		return err
 	}
 	defer e.Close()
+	if err := e.CheckSelect(ctx, query); err != nil {
+		return fail(exitError, "%v", err)
+	}
 	rows, err := e.DB().QueryContext(ctx, query)
 	if err != nil {
 		return fail(exitError, "%v", err)
@@ -660,6 +695,11 @@ func cmdPull(ctx context.Context, args []string, w io.Writer) error {
 		return err
 	}
 	defer e.Close()
+	// The query is wrapped in COPY (...) TO, so check it on its own first: anything but
+	// one SELECT could close the parenthesis and write elsewhere.
+	if err := e.CheckSelect(ctx, query); err != nil {
+		return fail(exitError, "%v", err)
+	}
 	if len(config.MaskColumns(srcs...)) > 0 {
 		cols, err := queryColumns(ctx, e, query)
 		if err != nil {
@@ -692,20 +732,78 @@ func cmdMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	timeout := fs.Duration("timeout", 60*time.Second, "longest a call may run")
 	maxRows := fs.Int("max-rows", 1000, "most rows one call may return")
 	noMask := fs.Bool("no-mask", false, "show sensitive columns to the agent")
+	httpAddr := fs.String("http", "", "serve over HTTP at this address (host:port) instead of stdio")
+	cfgPath := fs.String("config", "", "server.yaml for --http (default next to the global sources.yaml)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 0 {
-		return fail(exitError, "usage: fons mcp [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask]")
+		return fail(exitError, "usage: fons mcp [--http host:port [--config server.yaml]] [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask]")
 	}
-	if _, err := config.LoadAll(); err != nil { // refuse to start on a broken sources.yaml
+	opts := mcp.Options{Version: version, MemoryLimit: *memory, Threads: *threads, Timeout: *timeout, MaxRows: *maxRows, NoMask: *noMask}
+	if *httpAddr == "" {
+		if _, err := config.LoadAll(); err != nil { // refuse to start on a broken sources.yaml
+			return fail(exitError, "%v", err)
+		}
+		fmt.Fprintln(stderr, "fons mcp: serving read-only tools on stdio")
+		srv := mcp.New(opts)
+		srv.Warn = stderr
+		if err := srv.Serve(ctx, stdin, stdout); err != nil {
+			return fail(exitError, "%v", err)
+		}
+		return nil
+	}
+	return serveHTTP(ctx, opts, *httpAddr, *cfgPath, stderr)
+}
+
+// serveHTTP runs the remote MCP server. It serves only the global sources.yaml, and
+// refuses to listen beyond this machine without sign-in.
+func serveHTTP(ctx context.Context, opts mcp.Options, addr, cfgPath string, stderr io.Writer) error {
+	if cfgPath == "" {
+		p, err := auth.Path()
+		if err != nil {
+			return fail(exitError, "%v", err)
+		}
+		cfgPath = p
+	}
+	cfg, err := auth.Load(cfgPath)
+	if err != nil {
 		return fail(exitError, "%v", err)
 	}
-	fmt.Fprintln(stderr, "fons mcp: serving read-only tools on stdio")
-	srv := mcp.New(mcp.Options{Version: version, MemoryLimit: *memory, Threads: *threads, Timeout: *timeout, MaxRows: *maxRows, NoMask: *noMask})
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fail(exitError, "--http %q: give host:port, such as 127.0.0.1:8765", addr)
+	}
+	loopback := host == "localhost"
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		loopback = true
+	}
+	if cfg.Auth.Mode == auth.ModeNone && !loopback {
+		return fail(exitError, "--http %s would let anyone on the network read your sources: set auth in %s, or listen on 127.0.0.1", addr, cfgPath)
+	}
+	if _, err := config.LoadGlobal(); err != nil {
+		return fail(exitError, "%v", err)
+	}
+	opts.GlobalOnly = true
+	srv := mcp.New(opts)
 	srv.Warn = stderr
-	if err := srv.Serve(ctx, stdin, stdout); err != nil {
+	a := auth.New(cfg)
+	h := mcp.NewHTTP(srv, a)
+	h.Log = stderr
+	switch cfg.Auth.Mode {
+	case auth.ModeNone:
+		fmt.Fprintf(stderr, "fons mcp: no sign-in (%s has no auth): only this machine can connect, and it sees every source\n", cfgPath)
+	case auth.ModeCloudflareAccess:
+		fmt.Fprintf(stderr, "fons mcp: trusting Cloudflare Access %s (aud %s)\n", cfg.Auth.TeamDomain, cfg.Auth.Audience)
+	case auth.ModeOAuth:
+		fmt.Fprintf(stderr, "fons mcp: accepting tokens from %s for %s\n", cfg.Auth.Issuer, cfg.Auth.Audience)
+	}
+	if cfg.Auth.Mode != auth.ModeNone && len(cfg.Users) == 0 {
+		fmt.Fprintf(stderr, "fons mcp: warning: %s lists no users, so everyone who signs in is refused\n", cfgPath)
+	}
+	fmt.Fprintf(stderr, "fons mcp: serving read-only tools at http://%s/mcp (global sources only)\n", addr)
+	if err := h.ListenAndServe(ctx, addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fail(exitError, "%v", err)
 	}
 	return nil
@@ -782,7 +880,8 @@ func cmdLog(args []string, w io.Writer) error {
 	n := fs.Int("n", 20, "show the last n entries (0 = all)")
 	asJSON := fs.Bool("json", false, "print the entries as JSON lines")
 	refused := fs.Bool("refused", false, "only queries a policy or the read-only rule refused")
-	surface := fs.String("surface", "", "only cli or mcp")
+	surface := fs.String("surface", "", "only cli, mcp (stdio) or mcp-http")
+	user := fs.String("user", "", "only calls by this signed-in person (remote server)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -790,7 +889,7 @@ func cmdLog(args []string, w io.Writer) error {
 	if len(pos) != 0 {
 		return fail(exitError, "usage: fons log [--source <name>] [--since 24h] [-n 20] [--refused] [--surface mcp] [--json]")
 	}
-	f := audit.Filter{Source: *source, Surface: *surface}
+	f := audit.Filter{Source: *source, Surface: *surface, User: *user}
 	if *refused {
 		f.Outcome = audit.Refused
 	}
@@ -827,6 +926,9 @@ func cmdLog(args []string, w io.Writer) error {
 	fmt.Fprintln(tw, "TIME\tBY\tCOMMAND\tSOURCES\tROWS\tMS\tOUTCOME\tWHAT")
 	for _, e := range entries {
 		by := e.Surface
+		if e.User != "" {
+			by += " " + e.User
+		}
 		if e.Client != "" {
 			by += " (" + e.Client + ")"
 		}
@@ -874,4 +976,52 @@ func oneLine(s string, n int) string {
 		return string(r[:n-1]) + "…"
 	}
 	return s
+}
+
+// cmdTrust lets a project's .fons/sources.yaml use ${VAR} secrets, as it is now.
+func cmdTrust(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("trust", flag.ContinueOnError)
+	revoke := fs.Bool("revoke", false, "stop trusting this project's file")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 {
+		return fail(exitError, "usage: fons trust [--revoke]   (in the folder that holds .fons/sources.yaml)")
+	}
+	path := config.ProjectPath()
+	if *revoke {
+		if err := config.Untrust(path); err != nil {
+			return fail(exitError, "%v", err)
+		}
+		fmt.Fprintf(w, "%s is no longer trusted: its ${VAR} references will not be expanded\n", path)
+		return nil
+	}
+	f, err := config.Read(path)
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return fail(exitError, "no %s here", path)
+	}
+	names := make([]string, 0, len(f.Sources))
+	for n := range f.Sources {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SOURCE\tKIND\tSENDS ${VAR} TO")
+	for _, n := range names {
+		src := f.Sources[n]
+		if !config.UsesEnv(src.URL) {
+			continue
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", n, src.Kind, config.Host(src.URL))
+	}
+	tw.Flush()
+	if err := config.Trust(path); err != nil {
+		return fail(exitError, "%v", err)
+	}
+	fmt.Fprintf(w, "trusted %s as it is now; any change to it needs `fons trust` again\n", path)
+	return nil
 }

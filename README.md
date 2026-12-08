@@ -64,6 +64,8 @@ Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the rele
 | `fons sql --on <name> "<query>"` | Run inside a remote source (Redshift, Trino, Presto, Snowflake, Spark), in its own SQL |
 | `fons pull "<query or source.table>" -o out.parquet [--on <name>]` | Save a whole result to `.parquet`, `.csv` or `.json` |
 | `fons mcp [--max-rows N] [--timeout 60s] [--no-mask]` | Serve read-only tools to an AI agent over MCP (stdio) |
+| `fons mcp --http 127.0.0.1:8765` | The same tools over HTTP, with sign-in and per-person sources ([guide](docs/remote-mcp.md)) |
+| `fons trust [--revoke]` | Let this project's `.fons/sources.yaml` use `${VAR}` secrets, as it is now |
 | `fons catalog [<name>...] [--schema S] [--json]` | Which tables each source holds (names only, a policy's denied tables left out), for arche and other tools |
 | `fons log [--source S] [--since 24h] [--refused] [--json]` | What was read, by whom (CLI or which MCP client), and what was refused |
 
@@ -145,6 +147,11 @@ Each release also ships `fons_<version>_<os>_<arch>.mcpb` bundles and a `server.
 [MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.KooEric/fons`).
 
 Setup for Claude Desktop, Cursor and others, and the full list of limits: [docs/mcp.md](docs/mcp.md).
+
+**Remote, with sign-in.** `fons mcp --http 127.0.0.1:8765` serves the same tools over MCP's
+Streamable HTTP transport. Put Cloudflare Tunnel and Access in front (or any OAuth provider),
+and `server.yaml` gives each signed-in person only the sources they may use; every call is
+recorded with their name. Guide: [docs/remote-mcp.md](docs/remote-mcp.md).
 
 ### Policy and audit record
 
