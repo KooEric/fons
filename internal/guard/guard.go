@@ -1,0 +1,187 @@
+// Package guard applies the per-source policies of sources.yaml to a query before it runs:
+// which tables it may read, which columns it may not touch, and how much it may scan.
+package guard
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/engine"
+	"github.com/KooEric/fons/internal/remote"
+)
+
+// safeFunctions are table functions that read no source: a policy never blocks them.
+var safeFunctions = []string{"range", "generate_series", "unnest"}
+
+// Parser reads the tables and table functions of one statement.
+type Parser func(ctx context.Context, query string) (engine.Refs, error)
+
+// Local checks DuckDB SQL over local sources (named <source>.<schema>.<table>) against
+// the policies of the sources it attaches.
+func Local(ctx context.Context, parse Parser, q string, srcs []config.Entry) error {
+	if !anyRule(srcs) {
+		return nil
+	}
+	refs, err := parse(ctx, q)
+	if err != nil {
+		return refuse(srcs, err)
+	}
+	if err := checkFunctions(refs, srcs); err != nil {
+		return err
+	}
+	if anyLimits(srcs) {
+		for _, p := range refs.Tables {
+			if err := checkLocalPath(p, srcs); err != nil {
+				return err
+			}
+		}
+	}
+	return checkMasked(refs, srcs)
+}
+
+// Remote checks SQL that runs inside a remote source, written in its own dialect. Names
+// are completed with the source's default catalog and schema before they are compared.
+func Remote(ctx context.Context, parse Parser, q string, src config.Entry, catalog, schema string) error {
+	srcs := []config.Entry{src}
+	if !anyRule(srcs) {
+		return nil
+	}
+	refs, err := parse(ctx, q)
+	if err != nil {
+		return refuse(srcs, err)
+	}
+	if err := checkFunctions(refs, srcs); err != nil {
+		return err
+	}
+	for _, p := range refs.Tables {
+		if err := src.Policy.CheckTable(src.Name, RemoteName(src.Kind, catalog, schema, p)); err != nil {
+			return err
+		}
+	}
+	return checkMasked(refs, srcs)
+}
+
+// Table checks one table named for peek or describe: schema.table inside a local source,
+// or the full name a remote source resolved.
+func Table(src config.Entry, name string) error {
+	if src.Kind == config.KindFiles {
+		return nil
+	}
+	if !strings.Contains(name, ".") && !config.IsRemote(src.Kind) {
+		name = DefaultSchema(src) + "." + name
+	}
+	return src.Policy.CheckTable(src.Name, name)
+}
+
+// RemoteName completes a table path as written in a remote source's SQL to
+// [catalog.]schema.table with the source's defaults.
+func RemoteName(kind, catalog, schema string, p []string) string {
+	if kind == config.KindSpark && schema == "" {
+		schema = "default"
+	}
+	full := slices.Clone(p)
+	if len(full) == 1 {
+		full = append([]string{schema}, full...)
+	}
+	if len(full) == 2 && catalog != "" && kind != config.KindRedshift && kind != config.KindSpark {
+		full = append([]string{catalog}, full...)
+	}
+	return strings.Join(full, ".")
+}
+
+// DefaultSchema is the schema DuckDB uses for <source>.<table> in an attached database.
+func DefaultSchema(src config.Entry) string {
+	switch src.Kind {
+	case config.KindPostgres:
+		return "public"
+	case config.KindMySQL:
+		if u, err := url.Parse(src.URL); err == nil {
+			if db := strings.Trim(u.Path, "/"); db != "" {
+				return db
+			}
+		}
+	}
+	return "main"
+}
+
+func anyRule(srcs []config.Entry) bool {
+	for _, s := range srcs {
+		if s.Policy.LimitsTables() || (s.Policy != nil && len(s.Policy.Mask) > 0) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyLimits(srcs []config.Entry) bool {
+	for _, s := range srcs {
+		if s.Policy.LimitsTables() {
+			return true
+		}
+	}
+	return false
+}
+
+// strictest names the first source with a rule, for messages.
+func strictest(srcs []config.Entry) string {
+	for _, s := range srcs {
+		if s.Policy != nil {
+			return s.Name
+		}
+	}
+	return srcs[0].Name
+}
+
+func refuse(srcs []config.Entry, err error) error {
+	return fmt.Errorf("policy of source %s: fons must read a query's tables before it runs, and %v; "+
+		"write plainer SQL (DuckDB-readable), or change the source's policy", strictest(srcs), err)
+}
+
+func checkFunctions(refs engine.Refs, srcs []config.Entry) error {
+	for _, f := range refs.Functions {
+		if slices.Contains(safeFunctions, f) {
+			continue
+		}
+		// A file source reads through its own view; other table functions could reach a
+		// source around the policy (postgres_query, query_table, system.query, ...).
+		return fmt.Errorf("policy of source %s: table function %s() is not allowed while a policy applies; read tables by name", strictest(srcs), f)
+	}
+	return nil
+}
+
+func checkLocalPath(p []string, srcs []config.Entry) error {
+	for _, s := range srcs {
+		if !strings.EqualFold(s.Name, p[0]) {
+			continue
+		}
+		if s.Kind == config.KindFiles || !s.Policy.LimitsTables() {
+			return nil
+		}
+		rest := p[1:]
+		if len(rest) == 0 {
+			return fmt.Errorf("policy of source %s: name a table as %s.<schema>.<table>", s.Name, s.Name)
+		}
+		if len(rest) == 1 {
+			rest = append([]string{DefaultSchema(s)}, rest...)
+		}
+		return s.Policy.CheckTable(s.Name, strings.Join(rest, "."))
+	}
+	return fmt.Errorf("policy of source %s: cannot tell which source %s belongs to; name tables as <source>.<schema>.<table>",
+		strictest(srcs), strings.Join(p, "."))
+}
+
+// RemoteQuery runs every check for user SQL bound for a remote source, in order: one
+// read-only statement, tables and masked columns, then the scan estimate.
+func RemoteQuery(ctx context.Context, c *remote.Conn, src config.Entry, q string) error {
+	if err := remote.CheckReadOnly(q); err != nil {
+		return err
+	}
+	if err := Remote(ctx, engine.ParseTables, q, src, c.Catalog, c.Schema); err != nil {
+		return err
+	}
+	return Scan(ctx, c, src, q)
+}

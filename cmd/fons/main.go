@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,12 +11,16 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
+	"github.com/KooEric/fons/internal/audit"
 	"github.com/KooEric/fons/internal/config"
 	"github.com/KooEric/fons/internal/engine"
+	"github.com/KooEric/fons/internal/guard"
 	"github.com/KooEric/fons/internal/mcp"
 	"github.com/KooEric/fons/internal/output"
 )
@@ -44,6 +49,8 @@ Usage:
                                                       save a full result to a file
   fons mcp [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask]
                                                       serve read-only tools to an AI agent (MCP, stdio)
+  fons log [--source S] [--since 24h] [-n 20] [--refused] [--surface mcp] [--json]
+                                                      what was read, by whom, and what was refused
   fons version
 
 Locations:
@@ -63,6 +70,12 @@ Databases are attached read-only. Every query runs with a memory limit (--memory
 Redshift, Trino, Presto, Snowflake and Spark run the query themselves, in their own SQL: one read-only
 statement, inside a READ ONLY transaction where the engine has one. Results stream back and stop at --max-rows.
 Sources live in ~/.config/fons/sources.yaml, and .fons/sources.yaml in a project wins over it.
+
+A source may carry a policy (sources.yaml, by hand): allow / deny tables, mask columns, max_rows, and
+max_scan_rows (Redshift, Trino, Presto: refuse when EXPLAIN estimates more rows read). It applies to sql,
+peek, pull and every MCP tool; what fons cannot check is refused.
+Every sql, peek, pull, tables and MCP call is recorded in ~/.local/state/fons/audit.jsonl (FONS_AUDIT=off
+or a path; FONS_AUDIT_SQL=hash keeps a hash instead of the SQL). Nothing leaves the machine.
 `
 
 func main() {
@@ -88,6 +101,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	cmd, rest := args[0], args[1:]
+	trail = audit.Entry{Surface: "cli"}
+	start := time.Now()
 	var err error
 	switch cmd {
 	case "add":
@@ -108,10 +123,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdPull(ctx, rest, stdout)
 	case "mcp":
 		err = cmdMCP(ctx, rest, os.Stdin, stdout, stderr)
+	case "log":
+		err = cmdLog(rest, stdout)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "fons", version)
 	default:
 		err = fail(exitError, "unknown command %q (see `fons --help`)", cmd)
+	}
+	if trail.Command != "" {
+		if aerr := audit.Finish(trail, start, err, allSecrets()); aerr != nil {
+			fmt.Fprintln(stderr, "fons: warning:", aerr)
+		}
 	}
 	if err == nil {
 		return exitOK
@@ -338,26 +360,32 @@ func open(ctx context.Context, rf runFlags) (*engine.Engine, error) {
 }
 
 // attachFor opens the engine and attaches only the sources the query names.
-func attachFor(ctx context.Context, rf runFlags, query string) (*engine.Engine, error) {
+// It refuses a query the sources' policies do not allow, and returns the sources it attached.
+func attachFor(ctx context.Context, rf runFlags, query string) (*engine.Engine, []config.Entry, error) {
 	all, err := config.LoadAll()
 	if err != nil {
-		return nil, fail(exitError, "%v", err)
+		return nil, nil, fail(exitError, "%v", err)
 	}
 	e, err := open(ctx, rf)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	for _, src := range engine.Referenced(query, all) {
+	srcs := engine.Referenced(query, all)
+	for _, src := range srcs {
 		if config.IsRemote(src.Kind) {
 			e.Close()
-			return nil, fail(exitError, "%s is a %s source: queries run inside it, in its own SQL. Use --on %s and name its tables without the %s. prefix", src.Name, src.Kind, src.Name, src.Name)
+			return nil, nil, fail(exitError, "%s is a %s source: queries run inside it, in its own SQL. Use --on %s and name its tables without the %s. prefix", src.Name, src.Kind, src.Name, src.Name)
 		}
 		if err := e.Attach(ctx, src); err != nil {
 			e.Close()
-			return nil, fail(exitError, "%v", err)
+			return nil, nil, fail(exitError, "%v", err)
 		}
 	}
-	return e, nil
+	if err := guard.Local(ctx, e.TablesIn, query, srcs); err != nil {
+		e.Close()
+		return nil, nil, fail(exitError, "%v", err)
+	}
+	return e, srcs, nil
 }
 
 func cmdTest(ctx context.Context, args []string, w io.Writer) error {
@@ -418,6 +446,7 @@ func cmdTables(ctx context.Context, args []string, w io.Writer) error {
 	if err != nil {
 		return fail(exitError, "%v", err)
 	}
+	trail.Command, trail.Sources, trail.Target = "tables", []string{src.Name}, pos[0]
 	if config.IsRemote(src.Kind) {
 		return tablesRemote(ctx, src, parts[1:], w)
 	}
@@ -466,6 +495,7 @@ func cmdPeek(ctx context.Context, args []string, w, stderr io.Writer) error {
 	if err != nil {
 		return fail(exitError, "%v", err)
 	}
+	trail.Command, trail.Sources, trail.Target = "peek", []string{src.Name}, target
 	if src.Kind != config.KindFiles && !strings.Contains(target, ".") {
 		return fail(exitError, "%s is a database: name a table, for example fons peek %s.public.users (see fons tables %s)", name, name, name)
 	}
@@ -481,6 +511,11 @@ func cmdPeek(ctx context.Context, args []string, w, stderr io.Writer) error {
 		return fail(exitProblem, "%s: cannot connect: %v", src.Name, err)
 	}
 	parts := strings.Split(target, ".")
+	if len(parts) > 1 {
+		if err := guard.Table(src, strings.Join(parts[1:], ".")); err != nil {
+			return fail(exitError, "%v", err)
+		}
+	}
 	for i := range parts {
 		parts[i] = engine.Ident(parts[i])
 	}
@@ -489,17 +524,34 @@ func cmdPeek(ctx context.Context, args []string, w, stderr io.Writer) error {
 		return fail(exitError, "%v", err)
 	}
 	defer rows.Close()
-	res, err := output.Print(w, rows, output.Options{Format: "table", NoMask: *noMask})
+	res, err := output.Print(w, rows, policyOptions(output.Options{Format: "table", MaxRows: *n, NoMask: *noMask}, src))
 	if err != nil {
 		return fail(exitError, "%v", err)
 	}
+	trailRows(res.Rows)
 	noteMasked(stderr, res)
 	return nil
 }
 
+// policyOptions lowers the row limit to the sources' max_rows and adds their masked columns.
+func policyOptions(o output.Options, srcs ...config.Entry) output.Options {
+	o.MaxRows = config.RowCap(o.MaxRows, srcs...)
+	o.Mask = append(o.Mask, config.MaskColumns(srcs...)...)
+	return o
+}
+
 func noteMasked(stderr io.Writer, res output.Result) {
-	if len(res.Masked) > 0 {
-		fmt.Fprintf(stderr, "masked: %s (use --no-mask to show)\n", strings.Join(res.Masked, ", "))
+	var byName []string
+	for _, c := range res.Masked {
+		if !slices.Contains(res.ByPolicy, c) {
+			byName = append(byName, c)
+		}
+	}
+	if len(byName) > 0 {
+		fmt.Fprintf(stderr, "masked: %s (use --no-mask to show)\n", strings.Join(byName, ", "))
+	}
+	if len(res.ByPolicy) > 0 {
+		fmt.Fprintf(stderr, "masked by the source's policy: %s\n", strings.Join(res.ByPolicy, ", "))
 	}
 }
 
@@ -526,16 +578,19 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		query = string(b)
 	}
 	opts := output.Options{Format: *format, MaxRows: *maxRows, NoMask: *noMask}
+	trail.Command, trail.SQL = "sql", query
 	if *on != "" {
 		src, err := remoteSource(*on)
 		if err != nil {
 			return err
 		}
 		if src.Kind != "" {
+			trail.Sources = []string{src.Name}
 			return sqlRemote(ctx, src, query, opts, w, stderr)
 		}
 	}
-	e, err := attachFor(ctx, rf, query)
+	trail.Sources = referencedNames(query)
+	e, srcs, err := attachFor(ctx, rf, query)
 	if err != nil {
 		return err
 	}
@@ -545,10 +600,12 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		return fail(exitError, "%v", err)
 	}
 	defer rows.Close()
+	opts = policyOptions(opts, srcs...)
 	res, err := output.Print(w, rows, opts)
 	if err != nil {
 		return fail(exitError, "%v", err)
 	}
+	trailRows(res.Rows)
 	noteMasked(stderr, res)
 	if res.Truncated {
 		fmt.Fprintf(stderr, "stopped at %d rows (--max-rows); use fons pull to save everything\n", res.Rows)
@@ -583,20 +640,32 @@ func cmdPull(ctx context.Context, args []string, w io.Writer) error {
 	default:
 		return fail(exitError, "output must end in .parquet, .csv or .json")
 	}
+	trail.Command, trail.SQL, trail.Target = "pull", query, *out
 	if *on != "" {
 		src, err := remoteSource(*on)
 		if err != nil {
 			return err
 		}
 		if src.Kind != "" {
+			trail.Sources = []string{src.Name}
 			return pullRemote(ctx, rf, src, query, *out, format, w)
 		}
 	}
-	e, err := attachFor(ctx, rf, query)
+	trail.Sources = referencedNames(query)
+	e, srcs, err := attachFor(ctx, rf, query)
 	if err != nil {
 		return err
 	}
 	defer e.Close()
+	if len(config.MaskColumns(srcs...)) > 0 {
+		cols, err := queryColumns(ctx, e, query)
+		if err != nil {
+			return fail(exitError, "%v", err)
+		}
+		if err := pullMasked(cols, srcs...); err != nil {
+			return err
+		}
+	}
 	tmp := *out + ".fons-tmp"
 	start := time.Now()
 	res, err := e.DB().ExecContext(ctx, fmt.Sprintf("COPY (%s) TO %s (FORMAT %s)", query, engine.Quote(tmp), format))
@@ -608,6 +677,7 @@ func cmdPull(ctx context.Context, args []string, w io.Writer) error {
 		return fail(exitError, "%v", err)
 	}
 	n, _ := res.RowsAffected()
+	trailRows(int(n))
 	fmt.Fprintf(w, "wrote %d rows to %s in %.1fs\n", n, *out, time.Since(start).Seconds())
 	return nil
 }
@@ -631,8 +701,174 @@ func cmdMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	}
 	fmt.Fprintln(stderr, "fons mcp: serving read-only tools on stdio")
 	srv := mcp.New(mcp.Options{Version: version, MemoryLimit: *memory, Threads: *threads, Timeout: *timeout, MaxRows: *maxRows, NoMask: *noMask})
+	srv.Warn = stderr
 	if err := srv.Serve(ctx, stdin, stdout); err != nil {
 		return fail(exitError, "%v", err)
 	}
 	return nil
+}
+
+// queryColumns names a query's result columns without running it.
+func queryColumns(ctx context.Context, e *engine.Engine, query string) ([]string, error) {
+	rows, err := e.DB().QueryContext(ctx, "SELECT column_name FROM (DESCRIBE "+query+")")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var cols []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		cols = append(cols, c)
+	}
+	return cols, rows.Err()
+}
+
+// pullMasked refuses to write a column a policy masks: pull writes data as it is.
+func pullMasked(cols []string, srcs ...config.Entry) error {
+	for _, c := range cols {
+		for _, s := range srcs {
+			if s.Policy.MaskColumn(c) {
+				return fail(exitError, "policy of source %s: column %s is masked, and fons pull writes data as it is; leave it out (SELECT * EXCLUDE (%s) ...)", s.Name, c, c)
+			}
+		}
+	}
+	return nil
+}
+
+// trail is what this run records in the audit log; a command that reads data fills it.
+var trail audit.Entry
+
+func trailRows(n int) {
+	v := int64(n)
+	trail.Rows = &v
+}
+
+// referencedNames are the local sources a query names, for the record.
+func referencedNames(query string) []string {
+	all, err := config.LoadAll()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range engine.Referenced(query, all) {
+		out = append(out, e.Name)
+	}
+	return out
+}
+
+// allSecrets are the values of every environment variable the sources refer to.
+func allSecrets() []string {
+	all, err := config.LoadAll()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range all {
+		out = append(out, config.SecretValues(e.URL)...)
+	}
+	return out
+}
+
+func cmdLog(args []string, w io.Writer) error {
+	fs := flag.NewFlagSet("log", flag.ContinueOnError)
+	source := fs.String("source", "", "only entries that read this source")
+	since := fs.String("since", "", "only entries newer than this: a duration (24h, 7d) or a date (2026-12-01)")
+	n := fs.Int("n", 20, "show the last n entries (0 = all)")
+	asJSON := fs.Bool("json", false, "print the entries as JSON lines")
+	refused := fs.Bool("refused", false, "only queries a policy or the read-only rule refused")
+	surface := fs.String("surface", "", "only cli or mcp")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 {
+		return fail(exitError, "usage: fons log [--source <name>] [--since 24h] [-n 20] [--refused] [--surface mcp] [--json]")
+	}
+	f := audit.Filter{Source: *source, Surface: *surface}
+	if *refused {
+		f.Outcome = audit.Refused
+	}
+	if *since != "" {
+		t, err := parseSince(*since, time.Now())
+		if err != nil {
+			return fail(exitError, "--since: %v", err)
+		}
+		f.Since = t
+	}
+	file, path, err := audit.Open()
+	if errors.Is(err, audit.ErrNoRecord) {
+		fmt.Fprintf(w, "nothing recorded yet (%s)\n", path)
+		return nil
+	}
+	if err != nil {
+		return fail(exitError, "%v", err)
+	}
+	defer file.Close()
+	entries, err := audit.Read(file, f, *n)
+	if err != nil {
+		return fail(exitError, "%s: %v", path, err)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(w)
+		for _, e := range entries {
+			if err := enc.Encode(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TIME\tBY\tCOMMAND\tSOURCES\tROWS\tMS\tOUTCOME\tWHAT")
+	for _, e := range entries {
+		by := e.Surface
+		if e.Client != "" {
+			by += " (" + e.Client + ")"
+		}
+		rows := "-"
+		if e.Rows != nil {
+			rows = strconv.FormatInt(*e.Rows, 10)
+		}
+		what := e.SQL
+		if what == "" && e.SQLHash != "" {
+			what = "sha256:" + e.SQLHash[:12]
+		}
+		if what == "" {
+			what = e.Target
+		}
+		if e.Reason != "" && e.Outcome != audit.OK {
+			what += "  <- " + e.Reason
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n", e.Time.Local().Format("2006-01-02 15:04:05"), by, e.Command,
+			strings.Join(e.Sources, ","), rows, e.Ms, e.Outcome, oneLine(what, 100))
+	}
+	return tw.Flush()
+}
+
+// parseSince reads 90m, 24h, 7d or a date.
+func parseSince(v string, now time.Time) (time.Time, error) {
+	if strings.HasSuffix(v, "d") {
+		if d, err := strconv.Atoi(strings.TrimSuffix(v, "d")); err == nil && d >= 0 {
+			return now.AddDate(0, 0, -d), nil
+		}
+	}
+	if d, err := time.ParseDuration(v); err == nil {
+		return now.Add(-d), nil
+	}
+	for _, layout := range []string{"2006-01-02", time.RFC3339, "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, v, time.Local); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("%q is not a duration (24h, 7d) or a date (2026-12-01)", v)
+}
+
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }

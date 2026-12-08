@@ -46,8 +46,9 @@ func IsRemote(kind string) bool {
 
 // Source is one named entry in sources.yaml.
 type Source struct {
-	Kind string `yaml:"kind"`
-	URL  string `yaml:"url"`
+	Kind   string  `yaml:"kind"`
+	URL    string  `yaml:"url"`
+	Policy *Policy `yaml:"policy,omitempty"`
 }
 
 // File is the whole sources.yaml document.
@@ -117,6 +118,9 @@ func Read(path string) (*File, error) {
 		// reported when that source is used, so the other sources keep working.
 		if s.Kind == "" {
 			return nil, fmt.Errorf("%s: source %q has no kind", path, name)
+		}
+		if err := s.Policy.Validate(s.Kind); err != nil {
+			return nil, fmt.Errorf("%s: source %q: %w", path, name, err)
 		}
 	}
 	return f, nil

@@ -64,6 +64,7 @@ Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the rele
 | `fons sql --on <name> "<query>"` | Run inside a remote source (Redshift, Trino, Presto, Snowflake, Spark), in its own SQL |
 | `fons pull "<query or source.table>" -o out.parquet [--on <name>]` | Save a whole result to `.parquet`, `.csv` or `.json` |
 | `fons mcp [--max-rows N] [--timeout 60s] [--no-mask]` | Serve read-only tools to an AI agent over MCP (stdio) |
+| `fons log [--source S] [--since 24h] [--refused] [--json]` | What was read, by whom (CLI or which MCP client), and what was refused |
 
 Every command that queries, `fons mcp` included, takes `--memory` (default `1GB`, or `$FONS_MEMORY`)
 and `--threads` (default all cores, or `$FONS_THREADS`). Queries sent with `--on` run on that
@@ -143,6 +144,26 @@ Each release also ships `fons_<version>_<os>_<arch>.mcpb` bundles and a `server.
 [MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.KooEric/fons`).
 
 Setup for Claude Desktop, Cursor and others, and the full list of limits: [docs/mcp.md](docs/mcp.md).
+
+### Policy and audit record
+
+Give a source a `policy` in `sources.yaml` and fons enforces it for the CLI and for agents:
+
+```yaml
+  wh:
+    kind: redshift
+    url: redshift://me:${RS_PASSWORD}@cluster.abc.ap-northeast-2.redshift.amazonaws.com:5439/dev
+    policy:
+      allow: [sales.*]
+      deny: [sales.salaries]
+      mask: [customer_name]
+      max_rows: 500
+      max_scan_rows: 100000000   # Redshift, Trino, Presto: refuse when EXPLAIN estimates more
+```
+
+What fons cannot check is refused. Every access is appended to
+`~/.local/state/fons/audit.jsonl` on your machine; `fons log` reads it. Details:
+[docs/sources-yaml.md#policy](docs/sources-yaml.md#policy).
 
 Planned next: Flight SQL (ADBC Go drivers), BigQuery, Databricks and Google Sheets.
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,7 @@ type Options struct {
 	Format  string // table, csv or json
 	MaxRows int    // 0 = no limit
 	NoMask  bool
+	Mask    []string // more columns to hide, even with NoMask (a source's policy)
 }
 
 // Result is what Print saw, for the caller's summary line.
@@ -34,6 +36,7 @@ type Result struct {
 	Rows      int
 	Truncated bool
 	Masked    []string
+	ByPolicy  []string // the masked columns a source's policy hides; --no-mask does not show them
 }
 
 // Rows is what Collect reads: *sql.Rows, or a driver's rows that fix up its end of results.
@@ -53,12 +56,14 @@ func Collect(rows Rows, o Options) ([]string, [][]any, Result, error) {
 	}
 	var res Result
 	mask := make([]bool, len(cols))
-	if !o.NoMask {
-		for i, c := range cols {
-			if Sensitive(c) {
-				mask[i] = true
-				res.Masked = append(res.Masked, c)
-			}
+	for i, c := range cols {
+		policy := slices.ContainsFunc(o.Mask, func(m string) bool { return strings.EqualFold(strings.TrimSpace(m), c) })
+		if policy || (!o.NoMask && Sensitive(c)) {
+			mask[i] = true
+			res.Masked = append(res.Masked, c)
+		}
+		if policy {
+			res.ByPolicy = append(res.ByPolicy, c)
 		}
 	}
 	var data [][]any

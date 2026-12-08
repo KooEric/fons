@@ -16,7 +16,10 @@ type fons struct {
 
 func newFons(t *testing.T) *fons {
 	t.Helper()
-	t.Setenv("FONS_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("FONS_HOME", home)
+	t.Setenv("FONS_AUDIT", filepath.Join(home, "audit.jsonl"))
+	t.Setenv("FONS_AUDIT_SQL", "")
 	dir := t.TempDir()
 	t.Chdir(dir)
 	return &fons{t: t, dir: dir}
@@ -211,5 +214,48 @@ func TestPostgresURLToRedshiftIsSavedAsRedshift(t *testing.T) {
 	}
 	if out := f.ok("add", "pg", "postgres://me:${RS_PW}@cl.abc.ap-northeast-2.redshift.amazonaws.com:5439/dev", "--kind", "postgres"); !strings.Contains(out, "(postgres)") {
 		t.Fatalf("--kind postgres must win: %q", out)
+	}
+}
+
+func TestPolicyAndLog(t *testing.T) {
+	f := newFons(t)
+	f.write("users.csv", "id,email,note\n1,a@x.com,vip\n2,b@y.com,n\n3,c@z.com,n\n")
+	f.ok("add", "users", "./users.csv")
+	path := filepath.Join(os.Getenv("FONS_HOME"), "sources.yaml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yaml := strings.Replace(string(b), "kind: files", "kind: files\n        policy:\n            mask: [note]\n            max_rows: 2", 1)
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := f.ok("sql", "--format", "csv", "--no-mask", "--max-rows", "0", "select id, note from users order by id")
+	if out != "id,note\n1,•••\n2,•••\n" {
+		t.Fatalf("got %q", out)
+	}
+	if code, _, errs := f.run("sql", "select id from users where note = 'vip'"); code != 2 || !strings.Contains(errs, "masked") {
+		t.Fatalf("filter on masked column: %d %s", code, errs)
+	}
+	if code, _, errs := f.run("pull", "select * from users", "-o", "x.csv"); code != 2 || !strings.Contains(errs, "EXCLUDE (note)") || !strings.Contains(errs, "policy of source users") {
+		t.Fatalf("pull of a masked column: %d %s", code, errs)
+	}
+	f.ok("pull", "select * exclude (note) from users", "-o", "x.csv")
+
+	log := f.ok("log")
+	for _, want := range []string{"sql", "pull", "refused", "ok", "users"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+	refused := f.ok("log", "--refused", "--json")
+	if n := strings.Count(refused, "\n"); n != 2 {
+		t.Errorf("%d refused entries, want 2:\n%s", n, refused)
+	}
+	if code, _, _ := f.run("sql", "select 1", "--no-such-flag"); code == 0 {
+		t.Error("bad flag")
+	}
+	if got := f.ok("log", "--since", "1h", "-n", "1", "--json"); strings.Count(got, "\n") != 1 || !strings.Contains(got, `"command":"pull"`) {
+		t.Errorf("last entry: %s", got)
 	}
 }

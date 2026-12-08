@@ -3,27 +3,89 @@
   "$id": "https://github.com/KooEric/fons/schema/sources.schema.json",
   "title": "fons sources.yaml, version 1",
   "type": "object",
-  "required": ["version", "sources"],
+  "required": [
+    "version",
+    "sources"
+  ],
   "additionalProperties": false,
   "properties": {
-    "version": { "const": 1 },
+    "version": {
+      "const": 1
+    },
     "sources": {
       "type": "object",
-      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,62}$" },
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,62}$"
+      },
       "additionalProperties": {
         "type": "object",
-        "required": ["kind", "url"],
+        "required": [
+          "kind",
+          "url"
+        ],
         "additionalProperties": false,
         "properties": {
           "kind": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_+-]*$",
-            "description": "Known kinds: files, postgres, mysql, sqlite, duckdb, redshift, trino, presto. Readers skip an unknown kind until that source is used.",
-            "examples": ["files", "postgres", "mysql", "sqlite", "duckdb", "redshift", "trino", "presto"]
+            "description": "Known kinds: files, postgres, mysql, sqlite, duckdb, redshift, trino, presto, snowflake, spark. Readers skip an unknown kind until that source is used.",
+            "examples": [
+              "files",
+              "postgres",
+              "mysql",
+              "sqlite",
+              "duckdb",
+              "redshift",
+              "trino",
+              "presto",
+              "snowflake",
+              "spark"
+            ]
           },
           "url": {
             "type": "string",
             "description": "Location. Secrets appear only as ${VAR} references, read from the environment at use time."
+          },
+          "policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional limits fons applies to every query on this source (fons sql, peek, pull and fons mcp). Anything fons cannot check is refused.",
+            "properties": {
+              "allow": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[^.\\s]+(\\.[^.\\s]+){0,2}$"
+                },
+                "description": "Only these tables may be read: schema.table patterns, * and ? within a part (sales.*, *.events). Trino and Presto may add the catalog (hive.sales.*). Not for files sources."
+              },
+              "deny": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[^.\\s]+(\\.[^.\\s]+){0,2}$"
+                },
+                "description": "These tables may never be read; wins over allow. Not for files sources."
+              },
+              "mask": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Columns always shown as •••, even with --no-mask. A query may select them only as they are; filtering, computing on or renaming them is refused."
+              },
+              "max_rows": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "At most this many rows per answer, below --max-rows. fons pull is not capped."
+              },
+              "max_scan_rows": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "redshift, trino and presto only: refuse a query whose plan (EXPLAIN) estimates more rows read. An estimate that cannot be read refuses too."
+              }
+            }
           }
         }
       }

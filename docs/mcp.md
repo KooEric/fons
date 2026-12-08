@@ -33,6 +33,12 @@ and then locks it:
   call (`--memory`, default 1 GB; `--threads`, default all cores) and a time limit (`--timeout`, default 60 s).
 - **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
   from every error message.
+- **The source's policy.** A `policy` in `sources.yaml` limits which tables may be read, masks
+  more columns (even with `--no-mask`), lowers the row cap, and for Redshift, Trino and Presto
+  refuses a query whose plan estimates too many rows read. See
+  [sources-yaml.md#policy](sources-yaml.md#policy).
+- **A record of every call.** Each tool call is appended to `~/.local/state/fons/audit.jsonl`
+  with the client's name, the SQL, rows, time and outcome; `fons log --surface mcp` shows it.
 
 **Redshift, Trino, Presto, Snowflake and Spark** sources are not attached to DuckDB: `query` with
 `source=<name>` sends the SQL to that engine. The same rules hold: one read-only statement

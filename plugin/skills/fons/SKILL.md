@@ -25,6 +25,9 @@ If the tools are missing, say so and point to that; do not try to install it you
      local source.
 5. Aggregate in SQL instead of pulling rows; results are capped and sensitive-looking
    columns come back masked as `•••`. Say when a result was truncated or masked.
+6. A reply starting `policy of source ...` is the person's rule (allowed tables, masked
+   columns, scan limit). Follow it: pick allowed tables, select masked columns only as they
+   are, filter on partitions. Do not try to get around it; tell the person what it blocked.
 
 ## Never
 
