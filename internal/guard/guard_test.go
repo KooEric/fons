@@ -69,6 +69,10 @@ func TestRemoteNames(t *testing.T) {
 	if got := RemoteName(config.KindSpark, "", "", []string{"t"}); got != "default.t" {
 		t.Errorf("spark default: %s", got)
 	}
+	// peek and describe pass a Unity Catalog name apart: catalog, schema, table.
+	if got := RemoteName(config.KindSpark, "samples", "tpch", []string{"orders"}); got != "samples.tpch.orders" {
+		t.Errorf("spark catalog: %s", got)
+	}
 }
 
 func TestTable(t *testing.T) {
@@ -190,5 +194,28 @@ func TestShowUnderTableLimits(t *testing.T) {
 	masked := src("m", config.KindSnowflake, &config.Policy{Mask: []string{"email"}})
 	if err := Remote(ctx, engine.ParseTables, "show tables", masked, "DB", "S"); err != nil {
 		t.Errorf("mask-only policy: %v", err)
+	}
+}
+
+func TestListedName(t *testing.T) {
+	cases := []struct {
+		kind, catalog, schema string
+		cols                  []string
+		row                   []any
+		want                  string
+	}{
+		{config.KindSnowflake, "DB", "S", []string{"table", "TABLE_TYPE"}, []any{"S.T", "BASE TABLE"}, "DB.S.T"},
+		{config.KindSpark, "", "default", []string{"database", "tableName", "isTemporary"}, []any{"default", "t", false}, "default.t"},
+		{config.KindSpark, "samples", "tpch", []string{"database", "tableName", "isTemporary"}, []any{"tpch", "orders", false}, "samples.tpch.orders"},
+		{config.KindSpark, "", "", []string{"namespace", "tableName", "isTemporary"}, []any{"", "tmp", true}, "default.tmp"},
+	}
+	for _, c := range cases {
+		got, ok := ListedName(c.kind, c.catalog, c.schema, c.cols, c.row)
+		if !ok || got != c.want {
+			t.Errorf("%s %v: got %q %v, want %q", c.kind, c.row, got, ok, c.want)
+		}
+	}
+	if _, ok := ListedName(config.KindSpark, "", "", []string{"col_name", "data_type"}, []any{"a", "int"}); ok {
+		t.Error("a column listing is not a table listing")
 	}
 }

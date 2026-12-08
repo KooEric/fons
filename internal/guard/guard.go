@@ -93,10 +93,45 @@ func RemoteName(kind, catalog, schema string, p []string) string {
 	if len(full) == 1 {
 		full = append([]string{schema}, full...)
 	}
-	if len(full) == 2 && catalog != "" && kind != config.KindRedshift && kind != config.KindSpark {
+	if len(full) == 2 && catalog != "" && kind != config.KindRedshift {
 		full = append([]string{catalog}, full...)
 	}
 	return strings.Join(full, ".")
+}
+
+// ListedName reads the full table name from one row of a table listing, so a listing can
+// leave out what a policy does not allow. Most listings start with a "table" column
+// (schema.table); Spark's SHOW TABLES gives database (or namespace) and tableName, in the
+// catalog that was listed. ok is false for a listing that is not of tables.
+func ListedName(kind, catalog, schema string, cols []string, row []any) (string, bool) {
+	text := func(v any) string {
+		switch t := v.(type) {
+		case string:
+			return t
+		case []byte:
+			return string(t)
+		}
+		return ""
+	}
+	switch {
+	case len(cols) > 0 && len(row) > 0 && cols[0] == "table":
+		name := text(row[0])
+		if config.IsRemote(kind) {
+			name = RemoteName(kind, catalog, schema, strings.Split(name, "."))
+		}
+		return name, name != ""
+	case kind == config.KindSpark && len(cols) > 1 && len(row) > 1 && (cols[0] == "database" || cols[0] == "namespace") && cols[1] == "tableName":
+		db, t := text(row[0]), text(row[1])
+		if db == "" { // a temporary view
+			db = "default"
+		}
+		name := db + "." + t
+		if catalog != "" {
+			name = catalog + "." + name
+		}
+		return name, t != ""
+	}
+	return "", false
 }
 
 // DefaultSchema is the schema DuckDB uses for <source>.<table> in an attached database.

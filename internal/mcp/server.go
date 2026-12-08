@@ -191,7 +191,7 @@ func tools() []map[string]any {
 			"description": "List the data sources the user registered with fons: name, kind (postgres, mysql, sqlite, duckdb, files, redshift, trino, presto, snowflake) and whether queries run remotely.",
 			"inputSchema": obj(map[string]any{}), "annotations": ro},
 		{"name": "list_tables", "title": "List tables",
-			"description": "List the tables of a database source, or the columns of a file source. For redshift, trino and presto an optional schema narrows the list.",
+			"description": "List the tables of a database source, or the columns of a file source. For remote sources an optional schema narrows the list (Spark on Databricks: catalog.schema).",
 			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources.")}, "source"), "annotations": ro},
 		{"name": "describe", "title": "Describe a table",
 			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files.",
@@ -419,7 +419,11 @@ func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schem
 		if err != nil {
 			return nil, err
 		}
-		return hideDenied(m, src, c.Catalog, c.Schema), nil
+		catalog := c.Catalog
+		if cat, sch, ok := strings.Cut(schema, "."); ok && src.Kind == config.KindSpark {
+			catalog, schema = cat, sch
+		}
+		return hideDenied(m, src, catalog, schema), nil
 	}
 	e, err := s.open(ctx, []config.Entry{src})
 	if err != nil {
@@ -442,17 +446,16 @@ FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name
 // first column is schema.table, so an agent is not offered what it may not read.
 func hideDenied(m map[string]any, src config.Entry, catalog, schema string) map[string]any {
 	cols, _ := m["columns"].([]string)
-	if !src.Policy.LimitsTables() || len(cols) == 0 || cols[0] != "table" {
+	if !src.Policy.LimitsTables() {
+		return m
+	}
+	if _, ok := guard.ListedName(src.Kind, "", "", cols, []any{"s.t", "t"}); !ok {
 		return m
 	}
 	rows, _ := m["rows"].([][]any)
 	kept := rows[:0]
 	for _, r := range rows {
-		name, _ := r[0].(string)
-		if config.IsRemote(src.Kind) {
-			name = guard.RemoteName(src.Kind, catalog, schema, strings.Split(name, "."))
-		}
-		if guard.Table(src, name) == nil {
+		if name, ok := guard.ListedName(src.Kind, catalog, schema, cols, r); ok && guard.Table(src, name) == nil {
 			kept = append(kept, r)
 		}
 	}
