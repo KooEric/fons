@@ -1,0 +1,153 @@
+package guard
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/engine"
+)
+
+func src(name, kind string, p *config.Policy) config.Entry {
+	return config.Entry{Name: name, Source: config.Source{Kind: kind, URL: "x", Policy: p}}
+}
+
+func TestLocalTables(t *testing.T) {
+	ctx := context.Background()
+	shop := src("shop", config.KindPostgres, &config.Policy{Allow: []string{"public.orders", "sales.*"}, Deny: []string{"sales.salaries"}})
+	free := src("free", config.KindDuckDB, nil)
+	all := []config.Entry{shop, free}
+	ok := []string{
+		"SELECT * FROM shop.orders",
+		"SELECT * FROM shop.public.orders",
+		"SELECT * FROM shop.sales.deals JOIN free.main.t USING (id)",
+		"WITH x AS (SELECT * FROM shop.orders) SELECT * FROM x",
+		"SELECT * FROM range(3)",
+	}
+	for _, q := range ok {
+		if err := Local(ctx, engine.ParseTables, q, all); err != nil {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	bad := map[string]string{
+		"SELECT * FROM shop.public.users":                     "not in its allow list",
+		"SELECT * FROM shop.sales.salaries":                   "is denied",
+		"SELECT * FROM (SELECT * FROM shop.SALES.Salaries) s": "is denied",
+		"SELECT * FROM postgres_query('shop', 'select 1')":    "table function postgres_query",
+		"SELECT * FROM users":                                 "cannot tell which source",
+		"SELEC nonsense":                                      "cannot read the tables",
+	}
+	for q, want := range bad {
+		err := Local(ctx, engine.ParseTables, q, all)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", q, err, want)
+		}
+	}
+	// No policy: nothing is parsed, so even SQL DuckDB cannot read is left to the engine.
+	if err := Local(ctx, engine.ParseTables, "SELEC nonsense", []config.Entry{free}); err != nil {
+		t.Errorf("no policy: %v", err)
+	}
+}
+
+func TestRemoteNames(t *testing.T) {
+	ctx := context.Background()
+	tr := src("lake", config.KindTrino, &config.Policy{Allow: []string{"hive.sales.*"}})
+	if err := Remote(ctx, engine.ParseTables, "SELECT * FROM orders", tr, "hive", "sales"); err != nil {
+		t.Error(err)
+	}
+	if err := Remote(ctx, engine.ParseTables, "SELECT * FROM iceberg.sales.orders", tr, "hive", "sales"); err == nil {
+		t.Error("another catalog should be refused")
+	}
+	rs := src("rs", config.KindRedshift, &config.Policy{Deny: []string{"hr.*"}})
+	if err := Remote(ctx, engine.ParseTables, "SELECT * FROM hr.people", rs, "", "public"); err == nil {
+		t.Error("denied schema should be refused")
+	}
+	if err := Remote(ctx, engine.ParseTables, "SELECT * FROM people", rs, "", "public"); err != nil {
+		t.Error(err)
+	}
+	if got := RemoteName(config.KindSpark, "", "", []string{"t"}); got != "default.t" {
+		t.Errorf("spark default: %s", got)
+	}
+}
+
+func TestTable(t *testing.T) {
+	shop := src("shop", config.KindPostgres, &config.Policy{Allow: []string{"public.*"}})
+	if err := Table(shop, "orders"); err != nil {
+		t.Error(err)
+	}
+	if err := Table(shop, "hr.people"); err == nil {
+		t.Error("hr.people should be refused")
+	}
+	my := src("my", config.KindMySQL, &config.Policy{Allow: []string{"app.*"}})
+	my.URL = "mysql://u@h/app"
+	if err := Table(my, "users"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestMasked(t *testing.T) {
+	ctx := context.Background()
+	shop := src("shop", config.KindPostgres, &config.Policy{Mask: []string{"Email"}})
+	all := []config.Entry{shop}
+	ok := []string{
+		"SELECT id, email FROM shop.users",
+		"SELECT u.email AS email, count(*) OVER () FROM shop.users u",
+		"SELECT * FROM shop.users",
+		"SELECT * EXCLUDE (email) FROM shop.users",
+		"SELECT count(*) FROM shop.users",
+	}
+	for _, q := range ok {
+		if err := Local(ctx, engine.ParseTables, q, all); err != nil {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	bad := []string{
+		"SELECT email AS e FROM shop.users",
+		"SELECT upper(email) FROM shop.users",
+		"SELECT id FROM shop.users WHERE email LIKE 'a%'",
+		"SELECT id FROM shop.users ORDER BY email",
+		"SELECT name FROM shop.users UNION ALL SELECT email FROM shop.users",
+		"SELECT * FROM (SELECT * FROM shop.users) AS t(a, b)",
+		"SELECT * RENAME (email AS e) FROM shop.users",
+		"SELECT u FROM shop.users u",
+		"SELECT COLUMNS('e.*') FROM shop.users",
+	}
+	for _, q := range bad {
+		if err := Local(ctx, engine.ParseTables, q, all); err == nil {
+			t.Errorf("%s: should be refused", q)
+		}
+	}
+}
+
+func TestEstimates(t *testing.T) {
+	n, err := ioEstimate(`{"inputTableColumnInfos":[{"table":{},"estimate":{"outputRowCount":1500.0}},{"table":{},"estimate":{"outputRowCount":25}}],"estimate":{"outputRowCount":NaN}}`)
+	if err != nil || n != 1525 {
+		t.Errorf("io: %d %v", n, err)
+	}
+	if _, err := ioEstimate(`{"inputTableColumnInfos":[{"table":{},"estimate":{"outputRowCount":NaN}}]}`); err == nil {
+		t.Error("NaN should be refused")
+	}
+	plan := "XN Hash Join DS_DIST_NONE  (cost=1.00..2.00 rows=10 width=8)\n  ->  XN Seq Scan on orders  (cost=0.00..1.00 rows=1000 width=4)\n  ->  XN Seq Scan on users  (cost=0.00..1.00 rows=50 width=4)"
+	if n, err := pgEstimate(plan); err != nil || n != 1050 {
+		t.Errorf("pg: %d %v", n, err)
+	}
+	if _, err := pgEstimate("garbage"); err == nil {
+		t.Error("a plan without estimates should be refused")
+	}
+}
+
+func TestPrestoEstimate(t *testing.T) {
+	plan := `- Output[PlanNodeId 9][a] => [a:bigint]
+        Estimates: {source: CostBasedSourceInfo, rows: 15,000 (4.60MB), cpu: 1.00}
+    - ScanProject[PlanNodeId 1,417][table = TableHandle {}] => [a:bigint]
+            Estimates: {source: CostBasedSourceInfo, rows: 15,000 (1.99MB)}/{source: CostBasedSourceInfo, rows: 15,000 (1.99MB)}
+    - TableScan[PlanNodeId 0][table = TableHandle {}] => [b:bigint]
+            Estimates: {source: CostBasedSourceInfo, rows: 1,500 (294.29kB)}`
+	if n, err := prestoEstimate(plan); err != nil || n != 16500 {
+		t.Errorf("presto: %d %v", n, err)
+	}
+	if _, err := prestoEstimate("- TableScan[x]\n    Estimates: {rows: ? (?)}"); err == nil {
+		t.Error("an unknown estimate should be refused")
+	}
+}

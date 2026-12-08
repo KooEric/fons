@@ -18,8 +18,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KooEric/fons/internal/audit"
 	"github.com/KooEric/fons/internal/config"
 	"github.com/KooEric/fons/internal/engine"
+	"github.com/KooEric/fons/internal/guard"
 	"github.com/KooEric/fons/internal/output"
 	"github.com/KooEric/fons/internal/remote"
 )
@@ -39,8 +41,10 @@ type Options struct {
 
 // Server answers MCP requests.
 type Server struct {
-	opt Options
-	mu  sync.Mutex // one DuckDB at a time keeps memory bounded
+	opt    Options
+	mu     sync.Mutex // one DuckDB at a time keeps memory bounded
+	client string     // the client's name and version from initialize, for the audit record
+	Warn   io.Writer  // where a failed audit write is reported (stderr); nil to stay quiet
 }
 
 // New returns a server with defaults filled in.
@@ -113,8 +117,13 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 	case "initialize":
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
+			ClientInfo      struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"clientInfo"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
+		s.client = strings.TrimSpace(p.ClientInfo.Name + " " + p.ClientInfo.Version)
 		v := protocolVersions[0]
 		for _, known := range protocolVersions {
 			if p.ProtocolVersion == known {
@@ -202,7 +211,27 @@ func (s *Server) call(ctx context.Context, name string, args map[string]any) map
 	if err != nil {
 		return failure(err, nil)
 	}
+	trail := s.trail(name, args, all)
+	start := time.Now()
 	var v any
+	defer func() {
+		if trail.Command == "" {
+			return
+		}
+		if m, ok := v.(map[string]any); ok {
+			if n, ok := m["row_count"].(int); ok {
+				r := int64(n)
+				trail.Rows = &r
+			}
+		}
+		var secrets []string
+		for _, e := range all {
+			secrets = append(secrets, config.SecretValues(e.URL)...)
+		}
+		if aerr := audit.Finish(trail, start, err, secrets); aerr != nil && s.Warn != nil {
+			fmt.Fprintln(s.Warn, "fons mcp: warning:", aerr)
+		}
+	}()
 	switch name {
 	case "list_sources":
 		v, err = listSources(all)
@@ -284,17 +313,22 @@ func find(all []config.Entry, name string) (config.Entry, error) {
 	return config.Entry{}, fmt.Errorf("no source named %q; call list_sources", name)
 }
 
-func (s *Server) rows(ctx context.Context, e *engine.Engine, q string, max int) (map[string]any, error) {
+func (s *Server) rows(ctx context.Context, e *engine.Engine, q string, max int, srcs ...config.Entry) (map[string]any, error) {
 	rows, err := e.DB().QueryContext(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return s.collect(rows, max)
+	return s.collect(rows, max, srcs...)
 }
 
-func (s *Server) collect(rows output.Rows, max int) (map[string]any, error) {
-	cols, data, res, err := output.Collect(rows, output.Options{MaxRows: max, NoMask: s.opt.NoMask})
+// collect reads at most max rows, lowered by the sources' max_rows, masking their policy's columns too.
+func (s *Server) collect(rows output.Rows, max int, srcs ...config.Entry) (map[string]any, error) {
+	cols, data, res, err := output.Collect(rows, output.Options{
+		MaxRows: config.RowCap(max, srcs...),
+		NoMask:  s.opt.NoMask,
+		Mask:    config.MaskColumns(srcs...),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -320,11 +354,15 @@ func (s *Server) remoteRows(ctx context.Context, src config.Entry, q string, use
 		return nil, err
 	}
 	defer c.Close()
+	max = config.RowCap(max, src)
 	if max > 0 {
 		c.MaxRows = max + 1 // one more, to tell that the result was cut
 	}
 	var rows *remote.Rows
 	if userSQL {
+		if err := guard.RemoteQuery(ctx, c, src, q); err != nil {
+			return nil, err
+		}
 		rows, err = c.Query(ctx, q)
 	} else {
 		rows, err = c.Run(ctx, q)
@@ -333,7 +371,7 @@ func (s *Server) remoteRows(ctx context.Context, src config.Entry, q string, use
 		return nil, err
 	}
 	defer rows.Close()
-	return s.collect(rows, max)
+	return s.collect(rows, max, src)
 }
 
 func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schema string) (any, error) {
@@ -384,6 +422,11 @@ func (s *Server) target(ctx context.Context, all []config.Entry, table string) (
 	if src.Kind != config.KindFiles && len(parts) < 2 {
 		return nil, "", fmt.Errorf("%s is a database; name a table such as %s.public.orders (see list_tables)", src.Name, src.Name)
 	}
+	if len(parts) > 1 {
+		if err := guard.Table(src, strings.Join(parts[1:], ".")); err != nil {
+			return nil, "", err
+		}
+	}
 	quoted := make([]string, len(parts))
 	for i, p := range parts {
 		quoted[i] = engine.Ident(p)
@@ -407,6 +450,9 @@ func remoteTable(all []config.Entry, table string) (config.Entry, *remote.Conn, 
 		return src, nil, remote.Table{}, true, err
 	}
 	t, err := c.ParseTable(parts[1:])
+	if err == nil {
+		err = guard.Table(src, guard.RemoteName(src.Kind, t.Catalog, t.Schema, []string{t.Name}))
+	}
 	if err != nil {
 		c.Close()
 		return src, nil, remote.Table{}, true, err
@@ -443,7 +489,8 @@ func (s *Server) peek(ctx context.Context, all []config.Entry, table string, n i
 		return nil, err
 	}
 	defer e.Close()
-	return s.rows(ctx, e, fmt.Sprintf("SELECT * FROM %s LIMIT %d", ref, n), n)
+	src, _ := find(all, strings.Split(table, ".")[0])
+	return s.rows(ctx, e, fmt.Sprintf("SELECT * FROM %s LIMIT %d", ref, n), n, src)
 }
 
 func (s *Server) query(ctx context.Context, all []config.Entry, q, source string, n int) (any, error) {
@@ -473,7 +520,10 @@ func (s *Server) query(ctx context.Context, all []config.Entry, q, source string
 	if err := e.CheckSelect(ctx, q); err != nil {
 		return nil, err
 	}
-	return s.rows(ctx, e, q, n)
+	if err := guard.Local(ctx, e.TablesIn, q, refs); err != nil {
+		return nil, err
+	}
+	return s.rows(ctx, e, q, n, refs...)
 }
 
 func argString(args map[string]any, k string) string {
@@ -494,3 +544,29 @@ func argInt(args map[string]any, k string, d int) int {
 }
 
 func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }
+
+// trail starts the audit entry of one tool call; list_sources reads no data and is not recorded.
+func (s *Server) trail(name string, args map[string]any, all []config.Entry) audit.Entry {
+	e := audit.Entry{Surface: "mcp", Client: s.client, Command: name}
+	switch name {
+	case "list_tables":
+		e.Sources = []string{argString(args, "source")}
+		e.Target = strings.Trim(argString(args, "source")+"."+argString(args, "schema"), ".")
+	case "describe", "peek":
+		t := argString(args, "table")
+		e.Target = t
+		e.Sources = []string{strings.SplitN(t, ".", 2)[0]}
+	case "query":
+		e.SQL = argString(args, "sql")
+		if src := argString(args, "source"); src != "" {
+			e.Sources = []string{src}
+		} else {
+			for _, r := range engine.Referenced(e.SQL, all) {
+				e.Sources = append(e.Sources, r.Name)
+			}
+		}
+	default:
+		e.Command = ""
+	}
+	return e
+}

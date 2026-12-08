@@ -73,3 +73,57 @@ Heavy drivers live in **plugins**, separate `fons-<kind>` executables that fons 
 archives and Homebrew include them. Today: `fons-snowflake` and `fons-spark`.
 
 Later versions add kinds (`bigquery`, `databricks`, ...) without changing these (see rule 5).
+
+## Policy
+
+A source may carry a `policy`, written by hand. fons applies it to `fons sql`, `peek`,
+`pull` and every `fons mcp` tool; whatever fons cannot check is refused, not let through.
+
+```yaml
+  wh:
+    kind: redshift
+    url: redshift://me:${RS_PASSWORD}@cluster.abc.ap-northeast-2.redshift.amazonaws.com:5439/dev
+    policy:
+      allow: [sales.*, marketing.campaigns]   # only these tables
+      deny: [sales.salaries]                  # never these; wins over allow
+      mask: [customer_name]                   # always •••, even with --no-mask
+      max_rows: 500                           # rows per answer (pull is not capped)
+      max_scan_rows: 100000000                # refuse when EXPLAIN estimates more rows read
+```
+
+| Key | Meaning |
+|---|---|
+| `allow` | Only these tables may be read. Patterns are `schema.table`, with `*` and `?` inside a part, compared from the right: `sales.*` matches `sales.orders` and `hive.sales.orders`. Trino and Presto may name the catalog (`hive.sales.*`). A table without a schema gets the source's default one (Postgres `public`, DuckDB and SQLite `main`, MySQL the URL's database, remote kinds their URL's schema). |
+| `deny` | These tables may never be read. Same patterns; deny wins. |
+| `mask` | Column names shown as `•••` in every answer, besides those fons masks by name. A query may select such a column only as it is: filtering, grouping, computing on or renaming it is refused, and so are forms that rename columns without naming them (`UNION`, `AS t(a, b)`, `* RENAME`, `COLUMNS()`, `PIVOT`, a whole row as a value). `fons pull` refuses to write it. |
+| `max_rows` | At most this many rows per answer of `sql`, `peek` and MCP tools, below `--max-rows`. |
+| `max_scan_rows` | `redshift`, `trino`, `presto` only. Before running, fons asks the engine for the plan (`EXPLAIN`, which runs nothing) and refuses when the estimated rows read pass this. Trino: `EXPLAIN (TYPE IO, FORMAT JSON)`; Presto and Redshift: the scan estimates of the text plan. A table without statistics has no estimate, so the query is refused. |
+
+How the tables of a query are found: fons parses the SQL with DuckDB's parser and reads the
+table names, leaving out CTE names. When a policy limits tables or masks columns, SQL the
+parser cannot read (some engine-specific syntax) is refused, and so is any table function
+other than `range`, `generate_series` and `unnest`, since one could reach a source around the
+policy (`postgres_query`, `query_table`, Trino's `system.query`).
+
+The policy limits what fons hands out; it is not a database permission. A person who can edit
+`sources.yaml` can change it, and someone with the password can connect without fons. Give
+agents fons (`fons mcp`), and give fons an account that can only read. `files` sources take
+`mask` and `max_rows` only.
+
+Readers that do not apply `policy` yet (de-arsenal today) read the source as before.
+
+## Audit record
+
+fons appends one JSON line per data access (`sql`, `peek`, `pull`, `tables`, and every MCP
+tool except `list_sources`) to `~/.local/state/fons/audit.jsonl` (`$XDG_STATE_HOME/fons/`
+when set), mode `0600`. Nothing leaves the machine.
+
+```json
+{"time":"2026-12-08T08:43:49Z","surface":"mcp","client":"claude-code 2.1","command":"query","sources":["wh"],"sql":"select ...","rows":12,"ms":840,"outcome":"ok"}
+```
+
+`outcome` is `ok`, `refused` (a policy or the read-only rule stopped it before it ran) or
+`error`. Secrets from `${VAR}` never appear. `FONS_AUDIT=off` keeps no record,
+`FONS_AUDIT=<path>` writes elsewhere, `FONS_AUDIT_SQL=hash` keeps `sql_sha256` instead of the
+SQL. Read it with `fons log` (`--source`, `--since 24h`, `--refused`, `--surface mcp`, `-n`,
+`--json`).

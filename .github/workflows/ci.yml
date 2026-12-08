@@ -75,7 +75,7 @@ jobs:
               sleep 2
             done
           done
-      - run: go test -count=1 -run 'Live|Remote' -v ./internal/remote/ ./internal/mcp/
+      - run: go test -count=1 -run 'Live|Remote' -v ./internal/remote/ ./internal/mcp/ ./internal/guard/
 
   spark:
     runs-on: ubuntu-latest

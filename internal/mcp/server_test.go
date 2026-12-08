@@ -56,6 +56,7 @@ func setup(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("FONS_HOME", home)
+	t.Setenv("FONS_AUDIT", filepath.Join(home, "audit.jsonl"))
 	dir := t.TempDir()
 	t.Chdir(dir)
 	data := filepath.Join(dir, "data")

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/KooEric/fons/internal/config"
+	"github.com/KooEric/fons/internal/guard"
 	"github.com/KooEric/fons/internal/output"
 	"github.com/KooEric/fons/internal/remote"
 )
@@ -102,15 +103,19 @@ func peekRemote(ctx context.Context, src config.Entry, parts []string, n int, no
 	if err != nil {
 		return fail(exitError, "%v", err)
 	}
+	if err := guard.Table(src, guard.RemoteName(src.Kind, t.Catalog, t.Schema, []string{t.Name})); err != nil {
+		return fail(exitError, "%v", err)
+	}
 	rows, err := c.Run(ctx, remote.PeekSQL(t, n))
 	if err != nil {
 		return remoteFail(src, err)
 	}
 	defer rows.Close()
-	res, err := output.Print(w, rows, output.Options{Format: "table", NoMask: noMask})
+	res, err := output.Print(w, rows, policyOptions(output.Options{Format: "table", MaxRows: n, NoMask: noMask}, src))
 	if err != nil {
 		return remoteFail(src, err)
 	}
+	trailRows(res.Rows)
 	noteMasked(stderr, res)
 	return nil
 }
@@ -121,8 +126,12 @@ func sqlRemote(ctx context.Context, src config.Entry, query string, opts output.
 		return err
 	}
 	defer c.Close()
+	opts = policyOptions(opts, src)
 	if opts.MaxRows > 0 {
 		c.MaxRows = opts.MaxRows + 1 // one more, to tell that the result was cut
+	}
+	if err := guard.RemoteQuery(ctx, c, src, query); err != nil {
+		return remoteFail(src, err)
 	}
 	rows, err := c.Query(ctx, query)
 	if err != nil {
@@ -133,6 +142,7 @@ func sqlRemote(ctx context.Context, src config.Entry, query string, opts output.
 	if err != nil {
 		return remoteFail(src, err)
 	}
+	trailRows(res.Rows)
 	noteMasked(stderr, res)
 	if res.Truncated {
 		fmt.Fprintf(stderr, "stopped at %d rows (--max-rows); use fons pull --on %s to save everything\n", res.Rows, src.Name)
@@ -155,11 +165,23 @@ func pullRemote(ctx context.Context, rf runFlags, src config.Entry, query, out, 
 	}
 	defer e.Close()
 	start := time.Now()
+	if err := guard.RemoteQuery(ctx, c, src, query); err != nil {
+		return remoteFail(src, err)
+	}
 	rows, err := c.Query(ctx, query)
 	if err != nil {
 		return remoteFail(src, err)
 	}
 	defer rows.Close()
+	if len(config.MaskColumns(src)) > 0 {
+		cols, err := rows.Columns()
+		if err != nil {
+			return remoteFail(src, err)
+		}
+		if err := pullMasked(cols, src); err != nil {
+			return err
+		}
+	}
 	tmp := remote.PullTemp(out)
 	n, err := remote.Pull(ctx, e, rows, tmp, format)
 	if err != nil {
@@ -169,6 +191,7 @@ func pullRemote(ctx context.Context, rf runFlags, src config.Entry, query, out, 
 	if err := os.Rename(tmp, out); err != nil {
 		return fail(exitError, "%v", err)
 	}
+	trailRows(int(n))
 	fmt.Fprintf(w, "wrote %d rows from %s to %s in %.1fs\n", n, src.Name, out, time.Since(start).Seconds())
 	return nil
 }
