@@ -8,6 +8,15 @@ answer come from Claude Code's own stream-json output.
 
   python3 run.py --db shop.sqlite --fons-before ./fons-main --fons-after ./fons-branch \
       --arms direct,fons-before,fons-after --reps 3 --jobs 4 --out results.jsonl
+
+Change questions (questions_verify.json): each run gets a git repository whose last commit
+changes one model; the agent reports what the change does to the model's result. Arms:
+direct (sqlite3 + git through Bash) and libra (libra diff on a fons source + arche runs;
+Bash limited to libra, git and cat).
+
+  python3 run.py --db shop.sqlite --questions questions_verify.json --repo repo \
+      --arms direct,libra --fons-after ./fons --libra libra --duckdb shop.duckdb \
+      --arche ../arche/skills/arche/scripts --reps 3 --out runs/verify.jsonl
 """
 import argparse, shutil, concurrent.futures as cf, json, os, re, sqlite3, subprocess, sys, tempfile, time
 
@@ -25,8 +34,74 @@ HOW = {
 
 
 def gold(db, q):
+    if "change" in q:
+        return verify_gold(db, q)
     row = sqlite3.connect(db).execute(q["gold"]).fetchone()
     return list(row)
+
+
+def model_query(sql):
+    """The SELECT inside a `create table x as select ...` model file."""
+    return re.sub(r"(?is)^.*?create\s+table\s+\S+\s+as\s+", "", sql).strip().rstrip(";")
+
+
+def changed_sql(q, repo):
+    old = open(os.path.join(repo, q["file"])).read()
+    assert old.count(q["change"][0]) == 1, q["id"]
+    return old, old.replace(q["change"][0], q["change"][1])
+
+
+def verify_gold(db, q):
+    """What the change does to the model's result, computed outside the agent's reach."""
+    con = sqlite3.connect(db)
+    old, new = changed_sql(q, q["_repo"])
+    sides = []
+    for sql in (old, new):
+        cur = con.execute(model_query(sql))
+        cols = [c[0] for c in cur.description]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        sides.append({tuple(r[k] for k in q["key"]): r for r in rows})
+    b, a = sides
+    m = q.get("metric")
+    facts = {"rows_before": len(b), "rows_after": len(a)}
+    if m:
+        facts["metric_delta"] = round(sum(r[m] or 0 for r in a.values()) - sum(r[m] or 0 for r in b.values()), 2)
+        facts["changed_rows"] = sum(1 for k in b.keys() & a.keys() if abs((b[k][m] or 0) - (a[k][m] or 0)) > 1e-6)
+    return [facts[x] for x in q["ask"]]
+
+
+def git(work, *a):
+    subprocess.run(["git", "-c", "user.email=bench@example.com", "-c", "user.name=bench", *a],
+                   cwd=work, check=True, capture_output=True)
+
+
+def change_repo(q, repo, work):
+    """A git repository in `work`: the base models, then one commit with the change."""
+    shutil.copytree(repo, work, dirs_exist_ok=True)
+    git(work, "init", "-q")
+    git(work, "add", ".")
+    git(work, "commit", "-qm", "Analytics models")
+    _, new = changed_sql(q, repo)
+    open(os.path.join(work, q["file"]), "w").write(new)
+    git(work, "commit", "-qam", q["message"])
+
+
+def arche_runs(q, args):
+    """arche runs of the base and changed commit plus changes.json, made once per question."""
+    out = os.path.join(args.arche_cache, q["id"])
+    head, base = os.path.join(out, "head"), os.path.join(out, "base")
+    if os.path.exists(os.path.join(head, "changes.json")):
+        return head, base
+    work = tempfile.mkdtemp(prefix="fonsbench-arche-")
+    change_repo(q, args.repo, work)
+    script = lambda name: os.path.join(args.arche, name)
+    git(work, "checkout", "-q", "HEAD~1")
+    subprocess.run([sys.executable, script("arche.py"), work, "--out", base], check=True, capture_output=True)
+    git(work, "checkout", "-q", "-")
+    subprocess.run([sys.executable, script("arche.py"), work, "--out", head, "--from", base], check=True, capture_output=True)
+    subprocess.run([sys.executable, script("changes.py"), "--out", head, "--base", "HEAD~1", "--head", "HEAD",
+                    "--base-out", base], cwd=work, check=True, capture_output=True)
+    return head, base
 
 
 def numbers(s):
@@ -55,8 +130,36 @@ REPO_NOTE = ("The company's analytics code, SQL models that define its metrics, 
 FONS_REPO_NOTE = "Answer with the company's definitions."
 
 
-def arm_setup(arm, args, work):
+VERIFY_NOTE = "The company's analytics code, SQL models, is in the current folder, a git repository."
+LIBRA_HOW = ("The warehouse is the fons source `shop`. To see how a change to a model alters its result, use "
+             "libra through Bash: `libra diff MODEL.sql --git REF --source shop --key COL [--key COL ...] "
+             "--arche {head} --arche-base {base}` runs the model at REF and as it is now inside the warehouse "
+             "and reports row counts, key checks, per-column totals and changed-row counts, and the code "
+             "lines that likely caused them (from arche runs of both commits). Only aggregates come back.")
+
+
+def verify_setup(arm, q, args, work):
+    change_repo(q, args.repo, work)
+    if arm == "direct":
+        sp = BASE + " " + HOW["direct"].format(db=os.path.abspath(args.db)) + " " + VERIFY_NOTE
+        return ["--tools", "Bash", "--allowedTools", "Bash", "--system-prompt", sp], {}
+    assert arm == "libra", arm
+    head, base = arche_runs(q, args)
+    home = os.path.join(work, ".fons-home")
+    os.makedirs(home, exist_ok=True)
+    env = {"FONS_HOME": home, "XDG_STATE_HOME": os.path.join(work, ".state"),
+           "PATH": os.path.dirname(os.path.abspath(args.libra)) + os.pathsep + os.environ["PATH"]}
+    subprocess.run([args.fons_after, "add", "shop", os.path.abspath(args.duckdb)], env={**os.environ, **env},
+                   check=True, capture_output=True)
+    sp = BASE + " " + VERIFY_NOTE + " " + LIBRA_HOW.format(head=head, base=base)
+    return ["--tools", "Bash", "--allowedTools", "Bash(libra:*),Bash(git:*),Bash(cat:*)",
+            "--system-prompt", sp], env
+
+
+def arm_setup(arm, args, work, q=None):
     """Returns (claude args, env) for one arm."""
+    if q is not None and "change" in q:
+        return verify_setup(arm, q, args, work)
     if arm in ("psql", "direct") and args.repo:
         shutil.copytree(args.repo, work, dirs_exist_ok=True)  # the agent may read the code
     note = (" " + REPO_NOTE) if args.repo else ""
@@ -89,12 +192,14 @@ def arm_setup(arm, args, work):
 
 def run_one(arm, q, rep, args):
     work = tempfile.mkdtemp(prefix=f"fonsbench-{arm}-")
-    extra, env = arm_setup(arm, args, work)
+    extra, env = arm_setup(arm, args, work, q)
     cmd = ["claude", "-p", q["question"], "--output-format", "stream-json", "--verbose", "--model", args.model,
            "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence",
            "--max-turns", str(args.max_turns)] + extra
     t0 = time.time()
     base = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # allow running from inside Claude Code
+    if "PATH" in env:
+        base["PATH"] = env["PATH"]
     if os.environ.get("BENCH_ANTHROPIC_KEY"):
         # Cloud sessions may not pass ANTHROPIC_API_KEY through; use a differently named var and
         # talk to the public API directly instead of the host's managed provider.
@@ -159,6 +264,11 @@ def main():
     ap.add_argument("--pg", default="", help="user:password@host/db of a Postgres copy of --db (from load_pg.py), "
                     "used as a Redshift stand-in: fons reads it as a redshift:// source; "
                     "adds the psql arm and points fons arms at it")
+    ap.add_argument("--libra", default=shutil.which("libra") or "libra",
+                    help="libra binary for the libra arm (change questions, questions_verify.json)")
+    ap.add_argument("--duckdb", help="DuckDB copy of --db for the libra arm (make it with make_duckdb.py)")
+    ap.add_argument("--arche", default="", help="arche's skills/arche/scripts folder, for the libra arm")
+    ap.add_argument("--arche-cache", default=os.path.join(tempfile.gettempdir(), "fonsbench-arche"))
     args = ap.parse_args()
     args.pg_env = {}
     if args.pg:
@@ -173,7 +283,10 @@ def main():
     if args.only:
         qs = [q for q in qs if q["id"] in args.only.split(",")]
     for q in qs:
+        q["_repo"] = args.repo
         q["expected"] = gold(args.db, q)
+        if "change" in q and "libra" in args.arms.split(","):
+            arche_runs(q, args)  # once, before the runs start
     jobs = [(a, q, r) for r in range(args.reps) for q in qs for a in args.arms.split(",")]
     with cf.ThreadPoolExecutor(args.jobs) as ex, open(args.out, "a") as out:
         for fut in cf.as_completed([ex.submit(run_one, a, q, r, args) for a, q, r in jobs]):
