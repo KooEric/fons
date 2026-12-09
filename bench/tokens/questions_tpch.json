@@ -1,0 +1,14 @@
+[
+  {"id": "net_revenue_1995", "question": "What was our net revenue in 1995? Round to the nearest dollar.",
+   "gold": "SELECT round(sum(l_extendedprice * (1 - l_discount))) FROM lineitem JOIN orders ON o_orderkey = l_orderkey WHERE l_returnflag <> 'R' AND o_orderdate LIKE '1995%'", "tol": [1]},
+  {"id": "active_customers", "question": "How many active customers do we have?",
+   "gold": "SELECT count(DISTINCT o_custkey) FROM orders WHERE o_orderdate >= '1998-02-01'", "tol": [0]},
+  {"id": "repeat_buyers", "question": "How many repeat buyers do we have?",
+   "gold": "SELECT count(*) FROM (SELECT o_custkey FROM orders GROUP BY o_custkey HAVING count(*) >= 20)", "tol": [0]},
+  {"id": "late_delivery_1996", "question": "What was our late delivery rate in 1996? Give a percentage with one decimal.",
+   "gold": "SELECT round(100.0 * avg(CASE WHEN l_receiptdate > l_commitdate THEN 1.0 ELSE 0 END), 1) FROM lineitem WHERE l_shipmode IN ('TRUCK', 'RAIL') AND l_shipdate LIKE '1996%'", "tol": [0.05]},
+  {"id": "top_nation_1997", "question": "Which customer nation brought in the most net revenue in 1997, and how much? Round to the nearest dollar.",
+   "gold": "SELECT n_name, round(sum(l_extendedprice * (1 - l_discount))) AS r FROM lineitem JOIN orders ON o_orderkey = l_orderkey JOIN customer ON c_custkey = o_custkey JOIN nation ON n_nationkey = c_nationkey WHERE l_returnflag <> 'R' AND o_orderdate LIKE '1997%' GROUP BY 1 ORDER BY 2 DESC LIMIT 1", "tol": [null, 1]},
+  {"id": "avg_order_value", "question": "What is our average order value? Round to the nearest cent.",
+   "gold": "SELECT round(avg(o_totalprice), 2) FROM orders WHERE o_orderstatus = 'F'", "tol": [0.01]}
+]

@@ -49,6 +49,7 @@ jobs:
     env:
       RS_PW: fons-ci-pw
       FONS_IT_REDSHIFT: redshift://fons:${RS_PW}@localhost:5439/dev?sslmode=disable
+      FONS_IT_REDSHIFT_SCS_OFF: redshift://fonsoff:${RS_PW}@localhost:5439/dev?sslmode=disable
       FONS_IT_TRINO: trino+http://ci@localhost:8080/tpch/tiny
       FONS_IT_PRESTO: presto+http://ci@localhost:8081/tpch/tiny
     steps:
@@ -66,6 +67,8 @@ jobs:
           insert into sales.orders values (1,'a@x.com',10.50,'2024-01-02','2024-01-02 03:04:05+00',true),(2,'b@y.com',4.00,'2024-01-03',now(),false);
           create view public.svv_tables as select table_schema::text, table_name::text, table_type::text from information_schema.tables;
           create view public.svv_columns as select table_schema::text, table_name::text, column_name::text, data_type::text, is_nullable::text, ordinal_position from information_schema.columns;
+          create role fonsoff login password 'fons-ci-pw';
+          alter role fonsoff set standard_conforming_strings = off;
           SQL
       - name: wait for Trino and Presto
         run: |
