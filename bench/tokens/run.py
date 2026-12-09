@@ -72,7 +72,8 @@ def run_one(arm, q, rep, args):
            "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence",
            "--max-turns", str(args.max_turns)] + extra
     t0 = time.time()
-    p = subprocess.run(cmd, cwd=work, capture_output=True, text=True, env={**os.environ, **env}, timeout=args.timeout)
+    base = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # allow running from inside Claude Code
+    p = subprocess.run(cmd, cwd=work, capture_output=True, text=True, env={**base, **env}, timeout=args.timeout)
     events = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
     final = next((e for e in reversed(events) if e.get("type") == "result"), {})
     tool_chars, tool_calls = 0, 0
