@@ -20,7 +20,7 @@ func TestCompactFormat(t *testing.T) {
 		t.Errorf("compact query:\n%q\nwant\n%q", got, want)
 	}
 	got, _ = text(t, r[3])
-	if !strings.Contains(got, "main.users\t3\tid INTEGER, email VARCHAR, note VARCHAR") || strings.Contains(got, "salaries") {
+	if !strings.Contains(got, "main.users\t3\tid int, email varchar, note varchar") || strings.Contains(got, "salaries") {
 		t.Errorf("list_tables columns=true: %s", got)
 	}
 	got, _ = text(t, r[4])
@@ -52,7 +52,7 @@ func TestDescribeSeveralTables(t *testing.T) {
 		call(2, "describe", map[string]any{"table": "wh.main.users, wh.hr.salaries"}),
 	)
 	got, isErr := text(t, r[1])
-	if isErr || !strings.Contains(got, "wh.main.users\tid INTEGER, email VARCHAR, note VARCHAR") || !strings.Contains(got, "users\tid BIGINT") {
+	if isErr || !strings.Contains(got, "wh.main.users\tid int, email varchar, note varchar") || !strings.Contains(got, "users\tid bigint") {
 		t.Errorf("describe two tables: %s", got)
 	}
 	if got, isErr := text(t, r[2]); !isErr || !strings.Contains(got, "salaries") {

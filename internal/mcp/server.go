@@ -448,7 +448,7 @@ func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schem
 FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name))
 	if columns {
 		q = fmt.Sprintf(`SELECT t.schema_name || '.' || t.table_name AS "table", t.estimated_size AS rows_estimate,
-  string_agg(c.column_name || ' ' || c.data_type, ', ' ORDER BY c.column_index) AS columns
+  string_agg(c.column_name || ' ' || replace(replace(lower(c.data_type), 'integer', 'int'), 'boolean', 'bool'), ', ' ORDER BY c.column_index) AS columns
 FROM duckdb_tables() t JOIN duckdb_columns() c
   ON c.database_name = t.database_name AND c.schema_name = t.schema_name AND c.table_name = t.table_name
 WHERE t.database_name = %s GROUP BY ALL ORDER BY 1`, engine.Quote(src.Name))
@@ -495,7 +495,7 @@ func (s *Server) remoteColumns(ctx context.Context, src config.Entry, schema str
 		if len(r) < 3 {
 			continue
 		}
-		t, col := fmt.Sprint(r[0]), fmt.Sprint(r[1])+" "+fmt.Sprint(r[2])
+		t, col := fmt.Sprint(r[0]), fmt.Sprint(r[1])+" "+shortType(fmt.Sprint(r[2]))
 		if n := len(out); n > 0 && out[n-1][0] == t {
 			out[n-1][1] = out[n-1][1].(string) + ", " + col
 			continue
@@ -507,6 +507,22 @@ func (s *Server) remoteColumns(ctx context.Context, src config.Entry, schema str
 		schema = c.Schema
 	}
 	return hideDenied(res, src, catalog, schema), nil
+}
+
+// shortType spells the long SQL type names of catalogs (Redshift's "character varying",
+// "timestamp without time zone") the short way, which says the same in fewer tokens.
+func shortType(t string) string {
+	l := strings.ToLower(t)
+	for _, r := range [][2]string{
+		{"character varying", "varchar"}, {"timestamp without time zone", "timestamp"},
+		{"timestamp with time zone", "timestamptz"}, {"time without time zone", "time"},
+		{"double precision", "double"}, {"integer", "int"}, {"boolean", "bool"}, {"character", "char"},
+	} {
+		if strings.HasPrefix(l, r[0]) {
+			return r[1] + l[len(r[0]):]
+		}
+	}
+	return l
 }
 
 // hideDenied drops the tables a source's policy does not allow from a listing whose
@@ -604,7 +620,7 @@ func (s *Server) describeAll(ctx context.Context, all []config.Entry, tables str
 		cols := make([]string, 0, len(data))
 		for _, r := range data {
 			if len(r) >= 2 {
-				cols = append(cols, fmt.Sprint(r[0])+" "+fmt.Sprint(r[1]))
+				cols = append(cols, fmt.Sprint(r[0])+" "+shortType(fmt.Sprint(r[1])))
 			}
 		}
 		rows = append(rows, []any{t, strings.Join(cols, ", ")})

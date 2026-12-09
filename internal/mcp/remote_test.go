@@ -110,7 +110,7 @@ func TestRemoteColumnsLive(t *testing.T) {
 	)
 	for id := range []float64{1, 2} {
 		msg, isErr := text(t, r[float64(id+1)])
-		if isErr || !strings.Contains(msg, "sales.orders\tid integer, email text, amount numeric") || strings.Contains(msg, "svv_") {
+		if isErr || !strings.Contains(msg, "sales.orders\tid int, email text, amount numeric") || strings.Contains(msg, "svv_") {
 			t.Errorf("call %d: %s", id+1, msg)
 		}
 	}
