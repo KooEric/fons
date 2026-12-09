@@ -76,8 +76,12 @@ def run_one(arm, q, rep, args):
     if os.environ.get("BENCH_ANTHROPIC_KEY"):
         # Cloud sessions may not pass ANTHROPIC_API_KEY through; use a differently named var and
         # talk to the public API directly instead of the host's managed provider.
-        base = {k: v for k, v in base.items()
-                if k not in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST")}
+        # Inherited CLAUDE_CODE_* / session vars can route billing to the host session's org,
+        # so start from a minimal environment.
+        keep = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "HTTPS_PROXY", "https_proxy",
+                "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS",
+                "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
+        base = {k: v for k, v in base.items() if k in keep}
         base["ANTHROPIC_API_KEY"] = os.environ["BENCH_ANTHROPIC_KEY"]
     p = subprocess.run(cmd, cwd=work, capture_output=True, text=True, env={**base, **env}, timeout=args.timeout)
     events = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
