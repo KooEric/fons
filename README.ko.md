@@ -28,6 +28,8 @@ fons pull --on wh "select * from sales.orders" -o orders.parquet
 
 AI 에이전트에는 `fons mcp`로 읽기 전용 도구 다섯 개(`list_sources`, `list_tables`, `describe`, `peek`, `query`)를 제공합니다. SELECT 한 문장만 실행되고, 등록한 소스 밖의 파일·네트워크 접근은 잠기며, 민감 컬럼은 가려지고 결과 행 수는 제한됩니다. 설정 방법은 [docs/mcp.md](docs/mcp.md)를 보세요.
 
+토큰 사용량: fons를 거쳐도 에이전트가 셸로 DB를 직접 읽을 때보다 토큰이 더 들지 않습니다. 같은 SQLite 파일에 분석 질문 10개를 Claude Code(Sonnet)로 3번씩 돌려, Bash와 `sqlite3`만 줬을 때와 fons만 줬을 때를 비교했고 모두 정답이었습니다. 입력 토큰 중앙값은 직접 8,950, fons 9,085로 거의 같고, 턴 수도 3으로 같습니다. 이번 개선(탭 구분 응답, `list_tables columns=true`, 호출을 줄이는 안내)으로 fons 자체의 입력 토큰은 약 6분의 1 줄고 턴은 6에서 3이 됐습니다. 다만 로컬 SQLite에 셸을 주는 경우는 직접 접근에 가장 유리해서, 비용은 셸이 약 20% 쌉니다. 같은 토큰으로 fons가 더하는 것은 읽기 전용 잠금, 마스킹, 소스 정책, 감사 기록입니다. 자세한 내용: [bench/tokens](bench/tokens)
+
 원격으로 쓰려면 `fons mcp --http 127.0.0.1:8765`로 같은 도구를 MCP Streamable HTTP로 엽니다. 앞에 Cloudflare Tunnel + Access(또는 OAuth 제공자)를 두면 로그인한 사람마다 `server.yaml`에 적은 소스만 보이고, 모든 호출이 이름과 함께 기록됩니다. 로그인 설정이 없으면 이 컴퓨터에서만 접속됩니다. 가이드: [docs/remote-mcp.md](docs/remote-mcp.md)
 
 프로젝트의 `.fons/sources.yaml`은 내용을 확인하고 `fons trust`를 실행한 뒤에만 `${VAR}` 비밀값을 쓸 수 있습니다(파일이 바뀌면 다시 실행). 저장소 파일이 비밀값을 엉뚱한 호스트로 보내지 못하게 하기 위해서입니다. `fons sql`과 `fons pull`도 이제 SELECT 한 문장만 실행합니다.

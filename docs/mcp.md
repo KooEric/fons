@@ -34,6 +34,9 @@ and then locks it:
   with `fons mcp --no-mask`.
 - **Capped results.** At most `--max-rows` rows per call (default 1,000), a memory limit per
   call (`--memory`, default 1 GB; `--threads`, default all cores) and a time limit (`--timeout`, default 60 s).
+- **Compact replies.** Results come back as tab-separated text with one header line, which
+  costs fewer tokens than JSON; `peek` cuts cells longer than 80 characters. A client that
+  parses replies can ask for JSON with `fons mcp --format json` (or `FONS_MCP_FORMAT=json`).
 - **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
   from every error message.
 - **The source's policy.** A `policy` in `sources.yaml` limits which tables may be read, masks

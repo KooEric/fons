@@ -163,6 +163,25 @@ Streamable HTTP transport. Put Cloudflare Tunnel and Access in front (or any OAu
 and `server.yaml` gives each signed-in person only the sources they may use; every call is
 recorded with their name. Guide: [docs/remote-mcp.md](docs/remote-mcp.md).
 
+### Token use
+
+Going through fons does not cost an agent more tokens than reading the database with a
+shell. We ran Claude Code (Sonnet) on 10 analytics questions against the same SQLite file,
+3 times each, once with only Bash and `sqlite3` and once with only fons; every run answered
+correctly ([bench/tokens](bench/tokens)):
+
+| | median input tokens | median output tokens | median turns | cost of 30 runs |
+|---|---|---|---|---|
+| Bash + `sqlite3` | 8,950 | 374 | 3 | $0.26 |
+| fons 0.3 (JSON replies) | 10,897 | 526 | 6 | $0.34 |
+| fons now (compact replies) | 9,085 | 421 | 3 | $0.33 |
+
+Compact replies, `list_tables columns=true` and fewer-call hints cut fons's own input by
+about a sixth and its turns from 6 to 3. A local SQLite file with a shell is the easiest case
+for direct access, since `.schema` prints every table in a few hundred tokens, and there the
+shell is still about 20% cheaper, because fons's schema reply is longer. What fons adds for
+the same input tokens is the read-only lock, masking, the source policy and the audit record.
+
 ### Policy and audit record
 
 Give a source a `policy` in `sources.yaml` and fons enforces it for the CLI and for agents:
