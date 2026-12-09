@@ -41,6 +41,10 @@ type Options struct {
 	// Format is how results reach the agent: "compact" (tab-separated text, fewer tokens)
 	// or "json" (the default here, for programs that parse the reply).
 	Format string
+	// SchemaHint puts the tables and columns of local sources into the instructions the
+	// client receives at startup (compact format only), so an agent can write its first
+	// query without a listing call.
+	SchemaHint bool
 	// GlobalOnly serves only the global sources.yaml, never a project file in the
 	// folder the server was started in (the HTTP server sets it).
 	GlobalOnly bool
@@ -144,19 +148,15 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 				v = known
 			}
 		}
+		instructions := baseInstructions
+		if hint := s.schemaHint(ctx, sess); hint != "" {
+			instructions += "\n\n" + hint
+		}
 		return map[string]any{
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "fons", "version": s.opt.Version},
-			"instructions": "fons gives read-only SQL access to the data sources the user registered. " +
-				"Use few calls: skip list_sources when you already know the source name; " +
-				"list_tables with columns=true shows every table and its columns in one call; " +
-				"describe takes several comma-separated tables at once; then answer with one query that aggregates in SQL. " +
-				"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
-				"and <source> for file sources. Redshift, Trino, Presto and Snowflake sources run the query themselves: " +
-				"pass source=<name> to query and write that engine's SQL with schema.table names " +
-				"(Hive tables are reached through a Trino or Presto source). " +
-				"Results are capped and sensitive columns are masked.",
+			"instructions":    instructions,
 		}, nil
 	case "ping":
 		return struct{}{}, nil
@@ -216,6 +216,66 @@ func tools() []map[string]any {
 				"max_rows": num("Rows to return, default 200."),
 			}, "sql"), "annotations": ro},
 	}
+}
+
+const baseInstructions = "fons gives read-only SQL access to the data sources the user registered. " +
+	"Use few calls: skip list_sources when you already know the source name; " +
+	"list_tables with columns=true shows every table and its columns in one call; " +
+	"describe takes several comma-separated tables at once; then answer with one query that aggregates in SQL. " +
+	"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
+	"and <source> for file sources. Redshift, Trino, Presto and Snowflake sources run the query themselves: " +
+	"pass source=<name> to query and write that engine's SQL with schema.table names " +
+	"(Hive tables are reached through a Trino or Presto source). " +
+	"Results are capped and sensitive columns are masked."
+
+// schemaHintMax bounds the schema put into the instructions: past it the agent lists
+// tables itself, so a large catalog never bloats every request.
+const schemaHintMax = 6000
+
+// schemaHintTime is the most the schema hint may add to the client's startup.
+const schemaHintTime = 5 * time.Second
+
+// schemaHint lists every local source's tables with their columns, through the same
+// list_tables call an agent would make (policy, masking and the audit record included).
+// Remote sources are left out: reaching a warehouse at startup would slow every session.
+func (s *Server) schemaHint(ctx context.Context, sess *clientSession) string {
+	if !s.opt.SchemaHint || s.opt.Format != "compact" {
+		return ""
+	}
+	load := config.LoadAll
+	if s.opt.GlobalOnly {
+		load = config.LoadGlobal
+	}
+	every, err := load()
+	if err != nil {
+		return ""
+	}
+	// An unreachable database must not hold up the client's connection.
+	ctx, cancel := context.WithTimeout(ctx, schemaHintTime)
+	defer cancel()
+	var b strings.Builder
+	for _, e := range sess.id.Filter(every) {
+		if ctx.Err() != nil {
+			return ""
+		}
+		if config.IsRemote(e.Kind) {
+			continue
+		}
+		res := s.call(ctx, sess, "list_tables", map[string]any{"source": e.Name, "columns": true})
+		if isErr, _ := res["isError"].(bool); isErr {
+			continue
+		}
+		text, _ := res["content"].([]map[string]any)[0]["text"].(string)
+		fmt.Fprintf(&b, "Source %s (%s):\n%s\n", e.Name, e.Kind, text)
+		if b.Len() > schemaHintMax {
+			return ""
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Tables and columns of the local sources, read when this session started " +
+		"(no need to list them again; name tables <source>.<schema>.<table>):\n" + strings.TrimSpace(b.String())
 }
 
 // call runs one tool and always returns a CallToolResult; failures set isError.

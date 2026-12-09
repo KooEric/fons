@@ -37,6 +37,11 @@ and then locks it:
 - **Compact replies.** Results come back as tab-separated text with one header line, which
   costs fewer tokens than JSON; `peek` cuts cells longer than 80 characters. A client that
   parses replies can ask for JSON with `fons mcp --format json` (or `FONS_MCP_FORMAT=json`).
+- **Schema at startup.** When the server starts a session it lists the tables and columns of
+  local sources (not Redshift, Trino, Presto, Snowflake or Spark) in its instructions to the
+  client, so the agent can write its first query without a listing call. It goes through the
+  same policy and audit record as `list_tables`, is left out past 6,000 characters or 5
+  seconds, and `--schema-hint=false` (or `FONS_MCP_SCHEMA_HINT=0`) turns it off.
 - **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
   from every error message.
 - **The source's policy.** A `policy` in `sources.yaml` limits which tables may be read, masks

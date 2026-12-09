@@ -59,3 +59,23 @@ func TestDescribeSeveralTables(t *testing.T) {
 		t.Errorf("a denied table in the list must refuse the call: %s", got)
 	}
 }
+
+func TestSchemaHintInInstructions(t *testing.T) {
+	policySetup(t)
+	init := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"t","version":"1"}}}`
+	instructions := func(o Options) string {
+		r := session(t, New(o), init)
+		return r[1]["result"].(map[string]any)["instructions"].(string)
+	}
+	got := instructions(Options{Format: "compact", SchemaHint: true})
+	if !strings.Contains(got, "Source wh (duckdb):") || !strings.Contains(got, "main.users\t3\tid int, email varchar, note varchar") ||
+		strings.Contains(got, "salaries") || strings.Contains(got, "FONS_T_SHOP_PW") {
+		t.Errorf("schema hint: %s", got)
+	}
+	if got := instructions(Options{Format: "json", SchemaHint: true}); strings.Contains(got, "Source wh") {
+		t.Errorf("JSON clients get no schema hint: %s", got)
+	}
+	if got := instructions(Options{Format: "compact"}); strings.Contains(got, "Source wh") {
+		t.Errorf("hint without SchemaHint: %s", got)
+	}
+}
