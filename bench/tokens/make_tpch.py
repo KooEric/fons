@@ -80,9 +80,12 @@ def make_db(path, sf):
     duck, lite = duckdb.connect(), sqlite3.connect(path)
     duck.execute(f"call dbgen(sf={sf})")
     for (table,) in duck.execute("show tables").fetchall():
-        cur = duck.execute(f"select * from {table}")
+        kinds = {c: t for c, t in duck.execute(f"select column_name, data_type from information_schema.columns "
+                                                 f"where table_name = '{table}'").fetchall()}
+        cur = duck.execute(f"select * from {table}")  # after the lookup: one result at a time per connection
         cols = [d[0] for d in cur.description]
-        lite.execute(f"create table {table} ({', '.join(cols)})")
+        decl = lambda t: "INTEGER" if "INT" in t else "REAL" if t.startswith(("DECIMAL", "DOUBLE", "FLOAT")) else "TEXT"
+        lite.execute(f"create table {table} ({', '.join(c + ' ' + decl(kinds[c]) for c in cols)})")
         while True:
             rows = cur.fetchmany(50_000)
             if not rows:

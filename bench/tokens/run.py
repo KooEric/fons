@@ -225,9 +225,12 @@ def run_session(arm, qs, rep, args):
     definitions, fons instructions) is then paid once and read from the cache after."""
     work = tempfile.mkdtemp(prefix=f"fonsbench-{arm}-")
     extra, env = arm_setup(arm, args, work, qs[0])
-    recs, session = [], None
+    recs, session, spent = [], None, 0.0
     for i, q in enumerate(qs):
         rec, session = run_one(arm, q, rep, args, work=work, setup=(extra, env), resume=session, order=i)
+        # A resumed session reports its cost so far; keep each question's own share.
+        total = rec["cost_usd"] or 0.0
+        rec["cost_usd"], spent = round(total - spent, 6), total
         recs.append(rec)
     return recs
 

@@ -225,9 +225,10 @@ func tools() []map[string]any {
 			"inputSchema": obj(map[string]any{"table": str("")}, "table"), "annotations": ro},
 		{"name": "peek", "description": "Sample rows, sensitive columns masked.",
 			"inputSchema": obj(map[string]any{"table": str(""), "rows": num("Default 5, at most 50.")}, "table"), "annotations": ro},
-		{"name": "query", "description": "Run one read-only SELECT; rows come back capped. Without source: DuckDB SQL over local and attached sources. " +
-			"With source (redshift, trino, presto, snowflake, spark): that engine's SQL, run inside it.",
-			"inputSchema": obj(map[string]any{"sql": str(""), "source": str(""), "max_rows": num("Default 200.")}, "sql"), "annotations": ro},
+		{"name": "query", "description": "Run one read-only SELECT; rows come back capped. Local sources: DuckDB SQL, tables named <source>.<schema>.<table>, no source argument. " +
+			"Remote sources (redshift, trino, presto, snowflake, spark): pass source, write that engine's SQL.",
+			"inputSchema": obj(map[string]any{"sql": str(""), "source": str("Only for a remote source; omit it for local ones."),
+				"max_rows": num("Default 200.")}, "sql"), "annotations": ro},
 	}
 }
 
@@ -772,6 +773,11 @@ func (s *Server) query(ctx context.Context, all []config.Entry, q, source string
 		if config.IsRemote(src.Kind) {
 			return s.remoteRows(ctx, src, q, true, n)
 		}
+		v, err := s.query(ctx, all, q, "", n)
+		if err != nil && strings.Contains(err.Error(), "does not exist") {
+			err = fmt.Errorf("%w\n%s is a local source: leave source out and name tables %s.<schema>.<table>", err, src.Name, src.Name)
+		}
+		return v, err
 	}
 	refs := engine.Referenced(q, all)
 	for _, r := range refs {
