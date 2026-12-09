@@ -198,7 +198,7 @@ func tools() []map[string]any {
 		{"name": "list_tables", "title": "List tables",
 			"description": "List the tables of a database source, or the columns of a file source. With columns=true each table also lists its columns and types, so one call replaces a describe per table. For remote sources an optional schema narrows the list (Spark on Databricks: catalog.schema).",
 			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources."),
-				"columns": map[string]any{"type": "boolean", "description": "Also list each table's columns and types (local sources)."}}, "source"), "annotations": ro},
+				"columns": map[string]any{"type": "boolean", "description": "Also list each table's columns and types (not for Spark). For a large remote catalog, pass schema too."}}, "source"), "annotations": ro},
 		{"name": "describe", "title": "Describe a table",
 			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files. Several tables, comma-separated, in one call.",
 			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or shop.public.orders, shop.public.customers.")}, "table"), "annotations": ro},
@@ -410,7 +410,7 @@ func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schem
 	}
 	if config.IsRemote(src.Kind) {
 		if columns {
-			return nil, fmt.Errorf("columns=true is for local sources; %s is a %s source: list its tables, then describe the ones you need", src.Name, src.Kind)
+			return s.remoteColumns(ctx, src, schema)
 		}
 		c, err := remote.Open(src)
 		if err != nil {
@@ -461,6 +461,52 @@ WHERE t.database_name = %s GROUP BY ALL ORDER BY 1`, engine.Quote(src.Name))
 		return m, err
 	}
 	return hideDenied(m, src, "", ""), nil
+}
+
+// remoteColumns lists every table of a remote source (or of one schema) with its columns,
+// grouped from one catalog query, so an agent needs no describe per table.
+func (s *Server) remoteColumns(ctx context.Context, src config.Entry, schema string) (any, error) {
+	c, err := remote.Open(src)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	catalog := c.Catalog
+	if cat, sch, ok := strings.Cut(schema, "."); ok && src.Kind != config.KindRedshift {
+		catalog, schema = cat, sch
+	}
+	q, err := c.AllColumnsSQL(catalog, schema)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.Run(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	const most = 20000
+	m, err := s.collect(rows, most)
+	if err != nil {
+		return nil, err
+	}
+	data, _ := m["rows"].([][]any)
+	var out [][]any
+	for _, r := range data {
+		if len(r) < 3 {
+			continue
+		}
+		t, col := fmt.Sprint(r[0]), fmt.Sprint(r[1])+" "+fmt.Sprint(r[2])
+		if n := len(out); n > 0 && out[n-1][0] == t {
+			out[n-1][1] = out[n-1][1].(string) + ", " + col
+			continue
+		}
+		out = append(out, []any{t, col})
+	}
+	res := map[string]any{"columns": []string{"table", "columns"}, "rows": out, "row_count": len(out), "truncated": m["truncated"]}
+	if catalog == c.Catalog && src.Kind != config.KindRedshift && schema == "" {
+		schema = c.Schema
+	}
+	return hideDenied(res, src, catalog, schema), nil
 }
 
 // hideDenied drops the tables a source's policy does not allow from a listing whose
