@@ -165,25 +165,26 @@ recorded with their name. Guide: [docs/remote-mcp.md](docs/remote-mcp.md).
 
 ### Token use
 
-An agent spends no more tokens going through fons than reading the database itself, and
-fewer on a warehouse. We gave Claude Code (Sonnet) 10 analytics questions, 3 runs each,
-with either only a shell or only fons ([bench/tokens](bench/tokens)):
+An agent answers data questions with fewer tokens and fewer turns through fons than by
+reading the database itself. We gave Claude Code (Sonnet) 10 analytics questions, 3 runs
+each, with either only a shell or only fons ([bench/tokens](bench/tokens)):
 
 | | correct | median input tokens | median turns | cost of 30 runs |
 |---|---|---|---|---|
 | Redshift (Postgres stand-in), `psql` | 29/30 | 14,954 | 5 | $0.338 |
 | Redshift (Postgres stand-in), fons | 30/30 | 11,798 | 4 | $0.337 |
 | local SQLite file, `sqlite3` | 30/30 | 8,950 | 3 | $0.255 |
-| local SQLite file, fons | 30/30 | 8,690 | 3 | $0.296 |
+| local SQLite file, fons | 30/30 | 6,396 | 2 | $0.278 |
 
-On the warehouse, fons used 21% fewer input tokens and one turn less at the same cost:
-`psql` first looked for tables in the wrong schema, while fons's `list_tables columns=true`
-shows every table and its columns in one call. A local SQLite file with a shell is the
-easiest case for direct access, since `.schema` prints a small schema in a few hundred
-tokens; there input is even, and the shell is about 14% cheaper because fons's schema reply
-is longer. Either way the agent also gets fons's read-only lock, masking, source policy and
-audit record. Compact replies cut fons's own input by about a fifth and its turns from 6
-to 3 compared with JSON replies.
+For a local source, fons puts the tables and columns into its instructions when the session
+starts, so the agent usually answers with one query: 29% fewer input tokens than with
+`sqlite3`. On the warehouse, `psql` first looked for the tables in the wrong schema, while
+fons's `list_tables columns=true` shows every table and its columns in one call: 21% fewer
+input tokens. Cost per question is the same on the warehouse and about 9% higher on the
+local file, because the schema in fons's instructions is written to the prompt cache at the
+start of each session (a cache write costs more than the cache reads it saves in a
+two-turn session). The agent also gets fons's read-only lock, masking, source policy and
+audit record.
 
 ### Policy and audit record
 

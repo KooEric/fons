@@ -28,7 +28,7 @@ fons pull --on wh "select * from sales.orders" -o orders.parquet
 
 AI 에이전트에는 `fons mcp`로 읽기 전용 도구 다섯 개(`list_sources`, `list_tables`, `describe`, `peek`, `query`)를 제공합니다. SELECT 한 문장만 실행되고, 등록한 소스 밖의 파일·네트워크 접근은 잠기며, 민감 컬럼은 가려지고 결과 행 수는 제한됩니다. 설정 방법은 [docs/mcp.md](docs/mcp.md)를 보세요.
 
-토큰 사용량: fons를 거치면 에이전트가 DB를 직접 읽을 때보다 토큰이 더 들지 않고, 웨어하우스에서는 덜 듭니다. Claude Code(Sonnet)에 분석 질문 10개를 3번씩, 셸만 주거나 fons만 줘서 비교했습니다([bench/tokens](bench/tokens)). Redshift(Postgres로 대신한 환경)에서 fons는 `psql`보다 입력 토큰이 21% 적고(11,798 대 14,954) 턴도 하나 적었으며(4 대 5), 비용은 같았고($0.337 대 $0.338) 정답은 30/30 대 29/30이었습니다. `psql`은 처음에 엉뚱한 스키마에서 테이블을 찾았고, fons는 `list_tables columns=true` 한 번으로 모든 테이블과 컬럼을 봤습니다. 로컬 SQLite 파일에 셸을 주는 경우는 직접 접근에 가장 유리해서, 입력 토큰은 비슷하고(8,690 대 8,950) 비용은 셸이 약 14% 쌉니다. 어느 쪽이든 fons를 쓰면 읽기 전용 잠금, 마스킹, 소스 정책, 감사 기록이 함께 붙습니다.
+토큰 사용량: 에이전트가 DB를 직접 읽을 때보다 fons를 거칠 때 토큰과 턴이 적게 듭니다. Claude Code(Sonnet)에 분석 질문 10개를 3번씩, 셸만 주거나 fons만 줘서 비교했습니다([bench/tokens](bench/tokens)). 로컬 SQLite 파일에서는 fons가 세션을 시작할 때 테이블과 컬럼을 미리 알려 주기 때문에 에이전트가 대개 쿼리 한 번으로 답했고, 입력 토큰이 `sqlite3`보다 29% 적었습니다(6,396 대 8,950, 턴 2 대 3). Redshift(Postgres로 대신한 환경)에서는 `psql`이 처음에 엉뚱한 스키마에서 테이블을 찾은 반면 fons는 `list_tables columns=true` 한 번으로 모든 테이블과 컬럼을 봤고, 입력 토큰이 21% 적었습니다(11,798 대 14,954). 정답은 fons가 모두 30/30이었습니다. 비용은 Redshift에서 같았고 로컬 파일에서는 fons가 9%쯤 비쌌습니다. 세션을 시작할 때 미리 보내는 스키마가 프롬프트 캐시에 쓰이는데, 두 턴짜리 세션에서는 캐시 쓰기 비용이 아낀 캐시 읽기보다 크기 때문입니다. 여기에 더해 읽기 전용 잠금, 마스킹, 소스 정책, 감사 기록이 함께 붙습니다.
 
 원격으로 쓰려면 `fons mcp --http 127.0.0.1:8765`로 같은 도구를 MCP Streamable HTTP로 엽니다. 앞에 Cloudflare Tunnel + Access(또는 OAuth 제공자)를 두면 로그인한 사람마다 `server.yaml`에 적은 소스만 보이고, 모든 호출이 이름과 함께 기록됩니다. 로그인 설정이 없으면 이 컴퓨터에서만 접속됩니다. 가이드: [docs/remote-mcp.md](docs/remote-mcp.md)
 

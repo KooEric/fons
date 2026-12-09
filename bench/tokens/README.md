@@ -61,6 +61,12 @@ Round 3 (`runs/2026-12-09-sonnet-r3.jsonl`, fons arm only) shortens type names i
 `columns=true` replies: fons 8,690 median input, 3 turns, $0.296, 30/30 (direct in round 2:
 8,950, 3 turns, $0.255).
 
+Round 4 (`runs/2026-12-09-sonnet-r4.jsonl`, fons arm only) puts local sources' tables and
+columns into the MCP instructions at startup: fons 6,396 median input, 2 turns, $0.278,
+30/30. 17 runs answered with a single query, 13 with two; none listed tables. Against
+direct (round 2: 8,950, 3 turns, $0.255) that is 29% less input and one turn less; the
+remaining cost gap is the schema's cache write at session start.
+
 ### Redshift stand-in
 
 `load_pg.py` loads the same data into Postgres under an `analytics` schema, with
