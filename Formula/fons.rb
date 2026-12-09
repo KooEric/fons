@@ -1,28 +1,28 @@
 class Fons < Formula
   desc "Query anything, from one binary: files, Postgres, MySQL, Redshift, Trino and more"
   homepage "https://github.com/KooEric/fons"
-  version "0.4.0"
+  version "0.5.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/KooEric/fons/releases/download/v0.4.0/fons_0.4.0_darwin_arm64.tar.gz"
-      sha256 "d56b5456e7957aa71272d69128d6768511c704c43734787cfb09ef05b08f13ca"
+      url "https://github.com/KooEric/fons/releases/download/v0.5.0/fons_0.5.0_darwin_arm64.tar.gz"
+      sha256 "f8eba9ab45696b47c8a48e4f4461a130c398f060bada44c2f2f2cc1547b41f57"
     end
     on_intel do
-      url "https://github.com/KooEric/fons/releases/download/v0.4.0/fons_0.4.0_darwin_amd64.tar.gz"
-      sha256 "2d8d890701899689a89a6b5ca07a217963ac83d594236f2d509d9ca119754410"
+      url "https://github.com/KooEric/fons/releases/download/v0.5.0/fons_0.5.0_darwin_amd64.tar.gz"
+      sha256 "33ed70cc2a1ea6ee5b7be35779d63cc5844a46838fa34c00ebd35a5c3b0e8127"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/KooEric/fons/releases/download/v0.4.0/fons_0.4.0_linux_arm64.tar.gz"
-      sha256 "8bb9b4f4061805f9ee448478b3fd002e42f47ff6a9fc1c3035bb62905fe2490a"
+      url "https://github.com/KooEric/fons/releases/download/v0.5.0/fons_0.5.0_linux_arm64.tar.gz"
+      sha256 "7db13da1f8d8237c2c7266e38326ce5662a4293b6815ea8bcc7bd3b0daf25fe9"
     end
     on_intel do
-      url "https://github.com/KooEric/fons/releases/download/v0.4.0/fons_0.4.0_linux_amd64.tar.gz"
-      sha256 "cae45001d79e3726d29fa34292ef888eae8dc1185bf5f76371b0c2fe23987200"
+      url "https://github.com/KooEric/fons/releases/download/v0.5.0/fons_0.5.0_linux_amd64.tar.gz"
+      sha256 "eef8405a91f26d13650df112561e76ced2abad8b5bda4d3d4eac774505780110"
     end
   end
 
