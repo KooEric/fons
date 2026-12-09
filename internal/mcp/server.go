@@ -149,7 +149,9 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "fons", "version": s.opt.Version},
 			"instructions": "fons gives read-only SQL access to the data sources the user registered. " +
-				"Start with list_sources, then list_tables or describe, then query. " +
+				"Use few calls: skip list_sources when you already know the source name; " +
+				"list_tables with columns=true shows every table and its columns in one call; " +
+				"describe takes several comma-separated tables at once; then answer with one query that aggregates in SQL. " +
 				"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
 				"and <source> for file sources. Redshift, Trino, Presto and Snowflake sources run the query themselves: " +
 				"pass source=<name> to query and write that engine's SQL with schema.table names " +
@@ -198,8 +200,8 @@ func tools() []map[string]any {
 			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources."),
 				"columns": map[string]any{"type": "boolean", "description": "Also list each table's columns and types (local sources)."}}, "source"), "annotations": ro},
 		{"name": "describe", "title": "Describe a table",
-			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files.",
-			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or sales for a file source.")}, "table"), "annotations": ro},
+			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files. Several tables, comma-separated, in one call.",
+			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or shop.public.orders, shop.public.customers.")}, "table"), "annotations": ro},
 		{"name": "peek", "title": "Show sample rows",
 			"description": "A few rows of a table, with sensitive columns masked.",
 			"inputSchema": obj(map[string]any{"table": str("As in describe."), "rows": num("Rows to show, default 5, at most 50.")}, "table"), "annotations": ro},
@@ -260,7 +262,7 @@ func (s *Server) call(ctx context.Context, sess *clientSession, name string, arg
 	case "list_tables":
 		v, err = s.listTables(ctx, all, argString(args, "source"), argString(args, "schema"), argBool(args, "columns"))
 	case "describe":
-		v, err = s.describe(ctx, all, argString(args, "table"))
+		v, err = s.describeAll(ctx, all, argString(args, "table"))
 	case "peek":
 		n := clamp(argInt(args, "rows", 5), 1, 50)
 		v, err = s.peek(ctx, all, argString(args, "table"), n)
@@ -528,6 +530,40 @@ func remoteTable(all []config.Entry, table string) (config.Entry, *remote.Conn, 
 		return src, nil, remote.Table{}, true, err
 	}
 	return src, c, t, true, nil
+}
+
+// describeAll describes one table, or several comma-separated ones as one listing of
+// table and columns, so an agent learns the tables a question needs in a single call.
+func (s *Server) describeAll(ctx context.Context, all []config.Entry, tables string) (any, error) {
+	var names []string
+	for _, t := range strings.Split(tables, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			names = append(names, t)
+		}
+	}
+	if len(names) <= 1 {
+		return s.describe(ctx, all, tables)
+	}
+	if len(names) > 50 {
+		return nil, errors.New("describe takes at most 50 tables at once")
+	}
+	rows := make([][]any, 0, len(names))
+	for _, t := range names {
+		v, err := s.describe(ctx, all, t)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t, err)
+		}
+		m, _ := v.(map[string]any)
+		data, _ := m["rows"].([][]any)
+		cols := make([]string, 0, len(data))
+		for _, r := range data {
+			if len(r) >= 2 {
+				cols = append(cols, fmt.Sprint(r[0])+" "+fmt.Sprint(r[1]))
+			}
+		}
+		rows = append(rows, []any{t, strings.Join(cols, ", ")})
+	}
+	return map[string]any{"columns": []string{"table", "columns"}, "rows": rows, "row_count": len(rows), "truncated": false}, nil
 }
 
 func (s *Server) describe(ctx context.Context, all []config.Entry, table string) (any, error) {

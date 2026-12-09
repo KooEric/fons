@@ -44,3 +44,18 @@ func TestPeekCutsLongCells(t *testing.T) {
 		t.Errorf("query must not cut cells")
 	}
 }
+
+func TestDescribeSeveralTables(t *testing.T) {
+	policySetup(t)
+	r := session(t, New(Options{Format: "compact"}),
+		call(1, "describe", map[string]any{"table": "wh.main.users, users"}),
+		call(2, "describe", map[string]any{"table": "wh.main.users, wh.hr.salaries"}),
+	)
+	got, isErr := text(t, r[1])
+	if isErr || !strings.Contains(got, "wh.main.users\tid INTEGER, email VARCHAR, note VARCHAR") || !strings.Contains(got, "users\tid BIGINT") {
+		t.Errorf("describe two tables: %s", got)
+	}
+	if got, isErr := text(t, r[2]); !isErr || !strings.Contains(got, "salaries") {
+		t.Errorf("a denied table in the list must refuse the call: %s", got)
+	}
+}
