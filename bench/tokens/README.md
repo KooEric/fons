@@ -46,6 +46,38 @@ python3 run.py --db shop.sqlite --questions questions_scale.json --repo /tmp/sca
   --reps 2 --out runs/scale-200.jsonl
 ```
 
+TPC-H (`make_tpch.py`, scale factor 0.1 in SQLite, `questions_tpch.json`: six questions whose
+answer depends on a rule only the code has: returned items left out of net revenue, a
+repeat buyer has 20+ orders in a `HAVING`, a late delivery counts truck and rail only, ...).
+Sonnet, 2026-12-09. "per question": a new session for each question, 3 runs each; "one
+session": the six questions in a row in one session (`--session`), 2 runs. Input tokens are
+billed input (fresh + cache write + cache read), median per question; cost is per six
+questions. Every arm answered every question correctly.
+
+| models | arm | per question: input / turns / cost | one session: input / cost |
+|---|---|---|---|
+| 6 | shell + code | 11,298 / 4 / $0.058 | 13,163 / $0.037 |
+| 6 | fons 0.4 + arche 1.8 | 7,856 / 2 / $0.066 | 9,612 / $0.029 |
+| 6 | this branch | 6,655 / 2 / $0.053 | 9,023 / $0.029 |
+| 40 | shell + code | 12,249 / 4 / $0.067 | 13,609 / $0.038 |
+| 40 | fons 0.4 + arche 1.8 | 11,799 / 3 / $0.069 | 15,277 / $0.039 |
+| 40 | this branch | 8,040 / 3 / $0.054 | 12,137 / $0.035 |
+| 200 | shell + code | 14,365 / 4 / $0.075 | 22,485 / $0.051 |
+| 200 | fons 0.4 + arche 1.8 | 12,622 / 3 / $0.066 | 15,492 / $0.038 |
+| 200 | this branch | 8,048 / 3 / $0.050 | 11,744 / $0.034 |
+
+Against shell + code, this branch reads 34-44% fewer input tokens per question and costs
+8-34% less; the gap grows with the repository. It is slower by 1-2 s a question (the MCP
+server starts with each session). What changed from 0.4: tool definitions 3.9k -> 2.1k
+characters, a one-line context for large repositories (definitions fetched on demand), and a
+narrower `definitions` search.
+
+```sh
+python3 make_tpch.py db tpch.sqlite 0.1 && python3 make_tpch.py repo /tmp/tpch-200 200
+python3 run.py --db tpch.sqlite --questions questions_tpch.json --source tpch --repo /tmp/tpch-200 \
+  --arms direct,fons-arche --fons-after ./fons --context fons-context.json --reps 3 [--session]
+```
+
 On your own data (keep the database, questions and transcripts out of git):
 
 ```sh

@@ -138,3 +138,35 @@ func readOnlyRefusal(err error) bool {
 	m := strings.ToLower(err.Error())
 	return strings.Contains(m, "read-only") || strings.Contains(m, "read only")
 }
+
+// TestLiveRedshiftStandardStringsOff: some Redshift clusters report
+// standard_conforming_strings=off, where pgx refuses every simple-protocol query. Set
+// FONS_IT_REDSHIFT_SCS_OFF to a redshift:// URL of a role with
+// `ALTER ROLE ... SET standard_conforming_strings = off` (CI does).
+func TestLiveRedshiftStandardStringsOff(t *testing.T) {
+	c, _ := live(t, config.KindRedshift, "FONS_IT_REDSHIFT_SCS_OFF")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, readTx := range []bool{true, false} {
+		c.tx = readTx
+		rows, err := c.Query(ctx, "SELECT current_setting('standard_conforming_strings') AS scs, 'it''s' AS s, 2 AS n")
+		if err != nil {
+			t.Fatalf("read-only tx %v: %v", readTx, err)
+		}
+		var scs, s string
+		var n int64
+		if !rows.Next() {
+			t.Fatal("no row")
+		}
+		if err := rows.Scan(&scs, &s, &n); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		if scs != "off" || s != "it's" || n != 2 {
+			t.Errorf("read-only tx %v: got %q %q %d", readTx, scs, s, n)
+		}
+	}
+	if _, err := c.Query(ctx, "CREATE TABLE fons_should_fail AS SELECT 1 AS a"); err == nil {
+		t.Error("a write must be refused")
+	}
+}

@@ -219,12 +219,34 @@ def audit_summary(work, binary):
     return rows
 
 
-def run_one(arm, q, rep, args):
+def run_session(arm, qs, rep, args):
+    """--session: every question, one after another, in one Claude Code session (--resume), as a
+    person asking several questions in a row would. The fixed cost (system prompt, tool
+    definitions, fons instructions) is then paid once and read from the cache after."""
     work = tempfile.mkdtemp(prefix=f"fonsbench-{arm}-")
-    extra, env = arm_setup(arm, args, work, q)
+    extra, env = arm_setup(arm, args, work, qs[0])
+    recs, session, spent = [], None, 0.0
+    for i, q in enumerate(qs):
+        rec, session = run_one(arm, q, rep, args, work=work, setup=(extra, env), resume=session, order=i)
+        # A resumed session reports its cost so far; keep each question's own share.
+        total = rec["cost_usd"] or 0.0
+        rec["cost_usd"], spent = round(total - spent, 6), total
+        recs.append(rec)
+    return recs
+
+
+def run_one(arm, q, rep, args, work=None, setup=None, resume=None, order=None):
+    fresh = work is None
+    if fresh:
+        work = tempfile.mkdtemp(prefix=f"fonsbench-{arm}-")
+    extra, env = setup or arm_setup(arm, args, work, q)
     cmd = ["claude", "-p", q["question"], "--output-format", "stream-json", "--verbose", "--model", args.model,
-           "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence",
+           "--strict-mcp-config", "--setting-sources", "project",
            "--max-turns", str(args.max_turns)] + extra
+    if fresh:
+        cmd.append("--no-session-persistence")
+    if resume:
+        cmd += ["--resume", resume]
     t0 = time.time()
     base = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # allow running from inside Claude Code
     if "PATH" in env:
@@ -273,6 +295,9 @@ def run_one(arm, q, rep, args):
         rec["audit"] = audit_summary(work, binary)
     with open(os.path.join(args.transcripts, f"{arm}-{q['id']}-{rep}.jsonl"), "w") as f:
         f.write(p.stdout)
+    if not fresh:
+        rec["session_order"] = order
+        return rec, final.get("session_id")
     return rec
 
 
@@ -305,6 +330,8 @@ def main():
     ap.add_argument("--source", default="shop", help="fons source name the fons arms use")
     ap.add_argument("--policy", default="", help="YAML file with a fons source policy for the fons arms")
     ap.add_argument("--arche-cache", default=os.path.join(tempfile.gettempdir(), "fonsbench-arche"))
+    ap.add_argument("--session", action="store_true",
+                    help="ask all questions in one session per arm and rep (--resume), not one session each")
     args = ap.parse_args()
     args.pg_env = {}
     if args.pg:
@@ -323,14 +350,19 @@ def main():
         q["expected"] = gold(args.db, q)
         if "change" in q and "libra" in args.arms.split(","):
             arche_runs(q, args)  # once, before the runs start
-    jobs = [(a, q, r) for r in range(args.reps) for q in qs for a in args.arms.split(",")]
+    if args.session:
+        futs = lambda ex: [ex.submit(run_session, a, qs, r, args)
+                           for r in range(args.reps) for a in args.arms.split(",")]
+    else:
+        futs = lambda ex: [ex.submit(run_one, a, q, r, args)
+                           for r in range(args.reps) for q in qs for a in args.arms.split(",")]
     with cf.ThreadPoolExecutor(args.jobs) as ex, open(args.out, "a") as out:
-        for fut in cf.as_completed([ex.submit(run_one, a, q, r, args) for a, q, r in jobs]):
-            rec = fut.result()
-            out.write(json.dumps(rec) + "\n")
-            out.flush()
-            print(f"{rec['arm']:12} {rec['question']:22} rep{rec['rep']} ok={rec['ok']!s:5} turns={rec['turns']} "
-                  f"in={rec['total_input_tokens']} out={rec['output_tokens']} ${rec['cost_usd']}", flush=True)
+        for fut in cf.as_completed(futs(ex)):
+            for rec in fut.result() if args.session else [fut.result()]:
+                out.write(json.dumps(rec) + "\n")
+                out.flush()
+                print(f"{rec['arm']:12} {rec['question']:22} rep{rec['rep']} ok={rec['ok']!s:5} turns={rec['turns']} "
+                      f"in={rec['total_input_tokens']} out={rec['output_tokens']} ${rec['cost_usd']}", flush=True)
 
 
 if __name__ == "__main__":

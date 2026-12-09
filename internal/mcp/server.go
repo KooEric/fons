@@ -153,6 +153,9 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 			}
 		}
 		instructions := baseInstructions
+		if s.hasRemote(sess) {
+			instructions += " " + remoteInstructions
+		}
 		if c := s.opt.Context; c != nil && c.Text != "" {
 			instructions += "\n\n" + c.Text
 		}
@@ -188,14 +191,12 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 func (s *Server) tools() []map[string]any {
 	list := tools()
 	if c := s.opt.Context; c != nil && len(c.Blocks) > 0 {
-		list = append(list, map[string]any{"name": "definitions", "title": "Company definitions from the code",
-			"description": "How the repository's SQL defines a table or business term: the rows it keeps (WHERE, HAVING), " +
-				"its joins, how each column is computed, and the SQL's comments. Pass search with words from the " +
-				"question (for example: net revenue, repeat buyers) or names with table names. It reads no data.",
-			"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
-				"search": map[string]any{"type": "string", "description": "Words from the question."},
-				"names":  map[string]any{"type": "string", "description": "Table names, comma-separated."}}},
-			"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}})
+		list = append(list, map[string]any{"name": "definitions",
+			"description": "The repository SQL's definition of a business term: rows kept, joins, column formulas, comments. " +
+				"search: words from the question; or names: tables, comma-separated.",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"search": map[string]any{"type": "string"}, "names": map[string]any{"type": "string"}}},
+			"annotations": map[string]any{"readOnlyHint": true}})
 	}
 	return list
 }
@@ -203,52 +204,58 @@ func (s *Server) tools() []map[string]any {
 func tools() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	num := func(desc string) map[string]any {
-		return map[string]any{"type": "integer", "description": desc, "minimum": 1}
+		return map[string]any{"type": "integer", "minimum": 1, "description": desc}
 	}
 	obj := func(props map[string]any, required ...string) map[string]any {
-		o := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+		o := map[string]any{"type": "object", "properties": props}
 		if len(required) > 0 {
 			o["required"] = required
 		}
 		return o
 	}
-	ro := map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}
+	ro := map[string]any{"readOnlyHint": true}
+	// Every word here is sent with every request of a session: keep them short.
 	return []map[string]any{
-		{"name": "list_sources", "title": "List data sources",
-			"description": "List the data sources the user registered with fons: name, kind (postgres, mysql, sqlite, duckdb, files, redshift, trino, presto, snowflake) and whether queries run remotely.",
+		{"name": "list_sources", "description": "Registered data sources: name, kind, remote.",
 			"inputSchema": obj(map[string]any{}), "annotations": ro},
-		{"name": "list_tables", "title": "List tables",
-			"description": "List the tables of a database source, or the columns of a file source. With columns=true each table also lists its columns and types, so one call replaces a describe per table. For remote sources an optional schema narrows the list (Spark on Databricks: catalog.schema).",
-			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources."),
-				"columns": map[string]any{"type": "boolean", "description": "Also list each table's columns and types (not for Spark). For a large remote catalog, pass schema too."}}, "source"), "annotations": ro},
-		{"name": "describe", "title": "Describe a table",
-			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files. Several tables, comma-separated, in one call.",
-			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or shop.public.orders, shop.public.customers.")}, "table"), "annotations": ro},
-		{"name": "peek", "title": "Show sample rows",
-			"description": "A few rows of a table, with sensitive columns masked.",
-			"inputSchema": obj(map[string]any{"table": str("As in describe."), "rows": num("Rows to show, default 5, at most 50.")}, "table"), "annotations": ro},
-		{"name": "query", "title": "Run a read-only query",
-			"description": "Run one SELECT and return JSON rows. Without source it runs in DuckDB SQL across local, " +
-				"Postgres, MySQL, SQLite, DuckDB and file sources. With source set to a redshift, trino, presto or snowflake source " +
-				"it runs inside that engine, in its own SQL, in a read-only transaction. " +
-				"Anything but a single read-only statement is refused. Prefer aggregates; results are capped.",
-			"inputSchema": obj(map[string]any{
-				"sql":      str("One SELECT statement."),
-				"source":   str("Run inside this redshift, trino, presto or snowflake source (omit for DuckDB SQL)."),
-				"max_rows": num("Rows to return, default 200."),
-			}, "sql"), "annotations": ro},
+		{"name": "list_tables", "description": "Tables of a source (a file source: its columns). columns=true adds every table's columns and types.",
+			"inputSchema": obj(map[string]any{"source": str(""), "schema": str("Remote sources only."),
+				"columns": map[string]any{"type": "boolean"}}, "source"), "annotations": ro},
+		{"name": "describe", "description": "Columns and types of tables, comma-separated: source.schema.table (files: source).",
+			"inputSchema": obj(map[string]any{"table": str("")}, "table"), "annotations": ro},
+		{"name": "peek", "description": "Sample rows, sensitive columns masked.",
+			"inputSchema": obj(map[string]any{"table": str(""), "rows": num("Default 5, at most 50.")}, "table"), "annotations": ro},
+		{"name": "query", "description": "Run one read-only SELECT; rows come back capped. Local sources: DuckDB SQL, tables named <source>.<schema>.<table>, no source argument. " +
+			"Remote sources (redshift, trino, presto, snowflake, spark): pass source, write that engine's SQL.",
+			"inputSchema": obj(map[string]any{"sql": str(""), "source": str("Only for a remote source; omit it for local ones."),
+				"max_rows": num("Default 200.")}, "sql"), "annotations": ro},
 	}
 }
 
-const baseInstructions = "fons gives read-only SQL access to the data sources the user registered. " +
-	"Use few calls: skip list_sources when you already know the source name; " +
-	"list_tables with columns=true shows every table and its columns in one call; " +
-	"describe takes several comma-separated tables at once; then answer with one query that aggregates in SQL. " +
-	"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
-	"and <source> for file sources. Redshift, Trino, Presto and Snowflake sources run the query themselves: " +
-	"pass source=<name> to query and write that engine's SQL with schema.table names " +
-	"(Hive tables are reached through a Trino or Presto source). " +
-	"Results are capped and sensitive columns are masked."
+const baseInstructions = "Read-only SQL over the user's sources. Use few calls and aggregate in SQL. " +
+	"Name tables <source>.<schema>.<table> (file sources: <source>). Results are capped; sensitive columns are masked."
+
+// remoteInstructions is added only when a remote source is registered.
+const remoteInstructions = "For a Redshift, Trino, Presto, Snowflake or Spark source pass source=<name> to query and " +
+	"write that engine's SQL with schema.table names (Hive tables are reached through Trino or Presto)."
+
+// hasRemote tells whether the session can reach a source that runs queries itself.
+func (s *Server) hasRemote(sess *clientSession) bool {
+	load := config.LoadAll
+	if s.opt.GlobalOnly {
+		load = config.LoadGlobal
+	}
+	every, err := load()
+	if err != nil {
+		return true // say too much rather than too little
+	}
+	for _, e := range sess.id.Filter(every) {
+		if config.IsRemote(e.Kind) {
+			return true
+		}
+	}
+	return false
+}
 
 // schemaHintMax bounds the schema put into the instructions: past it the agent lists
 // tables itself, so a large catalog never bloats every request.
@@ -766,6 +773,11 @@ func (s *Server) query(ctx context.Context, all []config.Entry, q, source string
 		if config.IsRemote(src.Kind) {
 			return s.remoteRows(ctx, src, q, true, n)
 		}
+		v, err := s.query(ctx, all, q, "", n)
+		if err != nil && strings.Contains(err.Error(), "does not exist") {
+			err = fmt.Errorf("%w\n%s is a local source: leave source out and name tables %s.<schema>.<table>", err, src.Name, src.Name)
+		}
+		return v, err
 	}
 	refs := engine.Referenced(q, all)
 	for _, r := range refs {

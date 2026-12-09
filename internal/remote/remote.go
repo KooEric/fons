@@ -14,8 +14,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 
-	_ "github.com/jackc/pgx/v5/stdlib"            // registers "pgx"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"              // registers "pgx"
 	"github.com/prestodb/presto-go-client/presto" // registers "presto"
 	_ "github.com/trinodb/trino-go-client/trino"  // registers "trino"
 
@@ -32,8 +34,12 @@ type Conn struct {
 	Schema  string // the schema named in the URL; public for Redshift
 	db      *sql.DB
 	tx      bool
-	plugin  string // path of the fons-<kind> plugin that runs queries, for plugin kinds
-	dsn     string // the plugin's DSN, sent on its stdin
+	// extended is set when the server reports standard_conforming_strings other than on
+	// (some Redshift clusters): pgx refuses simple-protocol queries there, so queries go
+	// over the extended protocol, with no client-side escaping, instead.
+	extended atomic.Bool
+	plugin   string // path of the fons-<kind> plugin that runs queries, for plugin kinds
+	dsn      string // the plugin's DSN, sent on its stdin
 
 	// MaxRows, when above 0, tells a plugin how many rows will be read at most, so a
 	// driver that cannot stream (Spark) fetches no more than that.
@@ -211,12 +217,25 @@ func Open(src config.Entry) (*Conn, error) {
 		}
 		return &Conn{Name: src.Name, Kind: src.Kind, Catalog: t.Catalog, Schema: t.Schema, plugin: path, dsn: t.DSN}, nil
 	}
-	db, err := sql.Open(t.Driver, t.DSN)
-	if err != nil {
-		return nil, Redact(fmt.Errorf("source %s: %w", src.Name, err), src)
+	c := &Conn{Name: src.Name, Kind: src.Kind, Catalog: t.Catalog, Schema: t.Schema, tx: t.ReadTx}
+	if t.Driver == "pgx" {
+		cfg, err := pgx.ParseConfig(t.DSN)
+		if err != nil {
+			return nil, Redact(fmt.Errorf("source %s: %w", src.Name, err), src)
+		}
+		c.db = stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(_ context.Context, pc *pgx.Conn) error {
+			c.extended.Store(pc.PgConn().ParameterStatus("standard_conforming_strings") != "on")
+			return nil
+		}))
+	} else {
+		db, err := sql.Open(t.Driver, t.DSN)
+		if err != nil {
+			return nil, Redact(fmt.Errorf("source %s: %w", src.Name, err), src)
+		}
+		c.db = db
 	}
-	db.SetMaxOpenConns(1)
-	return &Conn{Name: src.Name, Kind: src.Kind, Catalog: t.Catalog, Schema: t.Schema, db: db, tx: t.ReadTx}, nil
+	c.db.SetMaxOpenConns(1)
+	return c, nil
 }
 
 // Close ends the connection.
@@ -232,6 +251,7 @@ func (c *Conn) Close() error {
 type Rows struct {
 	rows   *sql.Rows
 	tx     *sql.Tx
+	conn   *sql.Conn
 	stream *plugin.Stream
 }
 
@@ -302,6 +322,9 @@ func (r *Rows) Close() error {
 	if r.tx != nil {
 		_ = r.tx.Rollback()
 	}
+	if r.conn != nil {
+		_ = r.conn.Close()
+	}
 	return err
 }
 
@@ -324,22 +347,36 @@ func (c *Conn) query(ctx context.Context, q string) (*Rows, error) {
 		return &Rows{stream: s}, nil
 	}
 	if !c.tx {
-		rows, err := c.db.QueryContext(ctx, q)
+		conn, err := c.db.Conn(ctx) // opens the connection, so extended is known
 		if err != nil {
 			return nil, err
 		}
-		return &Rows{rows: rows}, nil
+		rows, err := conn.QueryContext(ctx, q, c.mode()...)
+		if err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return &Rows{rows: rows, conn: conn}, nil
 	}
 	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, q)
+	rows, err := tx.QueryContext(ctx, q, c.mode()...)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
 	return &Rows{rows: rows, tx: tx}, nil
+}
+
+// mode is the pgx query mode argument for this server: none (the simple protocol set in the
+// DSN), or the extended protocol where the simple one is refused. Never a query parameter.
+func (c *Conn) mode() []any {
+	if c.extended.Load() {
+		return []any{pgx.QueryExecModeExec}
+	}
+	return nil
 }
 
 // Ping runs SELECT 1 and returns the server's version when it can tell.
