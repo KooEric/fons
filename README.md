@@ -173,7 +173,7 @@ correctly ([bench/tokens](bench/tokens)):
 | | median input tokens | median output tokens | median turns | cost of 30 runs |
 |---|---|---|---|---|
 | Bash + `sqlite3` | 8,950 | 374 | 3 | $0.26 |
-| fons 0.3 (JSON replies) | 10,897 | 526 | 6 | $0.34 |
+| fons before this change (JSON replies) | 10,897 | 526 | 6 | $0.34 |
 | fons now (compact replies) | 9,085 | 421 | 3 | $0.33 |
 
 Compact replies, `list_tables columns=true` and fewer-call hints cut fons's own input by
