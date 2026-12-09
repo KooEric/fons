@@ -69,9 +69,21 @@ func (e *Engine) Attach(ctx context.Context, src config.Entry) error {
 	if _, err := e.db.ExecContext(ctx, stmt); err != nil {
 		return fmt.Errorf("source %s: %w", src.Name, err)
 	}
+	if src.Kind == config.KindSQLite {
+		if _, err := e.db.ExecContext(ctx, sqliteCompat); err != nil {
+			return fmt.Errorf("source %s: %w", src.Name, err)
+		}
+	}
 	e.attached[src.Name] = true
 	return nil
 }
+
+// sqliteCompat lets SQL copied from a SQLite (or Cloudflare D1) code base run here as written
+// where DuckDB lacks the function: julianday() gives SQLite's value, 'now' included. DuckDB's
+// julian() counts from midnight, SQLite's Julian day from noon, hence the half day.
+const sqliteCompat = `CREATE OR REPLACE TEMP MACRO julianday(x) AS
+  CASE WHEN lower(CAST(x AS VARCHAR)) = 'now' THEN julian(CAST(now() AS TIMESTAMP))
+       ELSE julian(CAST(CAST(x AS VARCHAR) AS TIMESTAMP)) END - 0.5`
 
 // AttachSQL builds the statement that exposes one source. Environment references are expanded here, at use time.
 func AttachSQL(src config.Entry) (string, error) {

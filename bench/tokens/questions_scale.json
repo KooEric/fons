@@ -1,0 +1,62 @@
+[
+  {
+    "id": "net_revenue_2025",
+    "question": "What was our net revenue in 2025? Give it rounded to the nearest dollar.",
+    "gold": "SELECT round(sum(o.total_amount) - coalesce(sum(r.refunded),0)) FROM orders o LEFT JOIN (SELECT order_id, sum(amount) refunded FROM refunds GROUP BY 1) r ON r.order_id=o.id WHERE o.status IN ('delivered','returned') AND o.created_at >= '2025-01-01' AND o.created_at < '2026-01-01'",
+    "tol": [
+      2000
+    ]
+  },
+  {
+    "id": "active_customers",
+    "question": "How many active customers do we have?",
+    "gold": "SELECT count(DISTINCT customer_id) FROM orders WHERE status='delivered' AND created_at >= '2025-11-01' AND channel <> 'marketplace'",
+    "tol": [
+      0
+    ]
+  },
+  {
+    "id": "revenue_by_country",
+    "question": "Which customer country brought in the most revenue in 2025, and how much? Round to the nearest dollar.",
+    "gold": "SELECT c.country, round(sum(o.total_amount)) FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.status='delivered' AND o.created_at >= '2025-01-01' AND o.created_at < '2026-01-01' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+    "tol": [
+      null,
+      2000
+    ]
+  },
+  {
+    "id": "margin_brand",
+    "question": "Which brand has the best gross margin rate? Give the brand and the rate as a percentage with one decimal.",
+    "gold": "SELECT p.brand, round(100.0*sum(i.quantity*(i.unit_price-i.discount-p.unit_cost))/sum(i.quantity*(i.unit_price-i.discount)),1) FROM order_items i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id WHERE o.status='delivered' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+    "tol": [
+      null,
+      0.15
+    ]
+  },
+  {
+    "id": "revenue_q3_channel",
+    "question": "Which channel had the most revenue in Q3 2025, and how much? Round to the nearest dollar.",
+    "gold": "SELECT channel, round(sum(total_amount)) FROM orders WHERE status='delivered' AND created_at >= '2025-07-01' AND created_at < '2025-10-01' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+    "tol": [
+      null,
+      2000
+    ]
+  },
+  {
+    "id": "category_item_revenue",
+    "question": "Which product category had the highest item revenue in 2025? Give the category and the amount rounded to the nearest dollar.",
+    "gold": "SELECT p.category, round(sum(i.quantity*(i.unit_price-i.discount))) FROM order_items i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id WHERE o.status='delivered' AND o.created_at >= '2025-01-01' AND o.created_at < '2026-01-01' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+    "tol": [
+      null,
+      2000
+    ]
+  },
+  {
+    "id": "repeat_buyers",
+    "question": "How many repeat buyers do we have?",
+    "gold": "SELECT count(*) FROM (SELECT customer_id FROM orders WHERE status='delivered' GROUP BY customer_id HAVING count(*) >= 3)",
+    "tol": [
+      0
+    ]
+  }
+]

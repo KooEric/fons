@@ -103,6 +103,11 @@ func TestMasked(t *testing.T) {
 		"SELECT id FROM shop.users WHERE id IN (SELECT user_id FROM shop.orders)",
 		"WITH c AS (SELECT email FROM shop.users) SELECT email FROM c",
 		"SELECT email FROM (SELECT email FROM shop.users) s ORDER BY id",
+		// set operations whose branches never name a masked column
+		"SELECT id FROM shop.users UNION SELECT user_id FROM shop.orders",
+		"WITH a AS (SELECT user_id, substr(day, 1, 10) AS d FROM shop.logs UNION SELECT user_id, day FROM shop.orders) SELECT count(*) FROM a",
+		"SELECT id FROM shop.users EXCEPT SELECT user_id FROM shop.orders WHERE EXISTS (SELECT * FROM shop.users)",
+		"SELECT email FROM shop.users WHERE id IN (SELECT id FROM shop.users UNION SELECT user_id FROM shop.orders)",
 	}
 	for _, q := range ok {
 		if err := Local(ctx, engine.ParseTables, q, all); err != nil {
@@ -115,6 +120,12 @@ func TestMasked(t *testing.T) {
 		"SELECT id FROM shop.users WHERE email LIKE 'a%'",
 		"SELECT id FROM shop.users ORDER BY email",
 		"SELECT name FROM shop.users UNION ALL SELECT email FROM shop.users",
+		"SELECT email FROM shop.users UNION ALL SELECT name FROM shop.users",
+		"SELECT email FROM shop.users INTERSECT SELECT 'a@b.c'",
+		"SELECT id FROM shop.users WHERE id IN (SELECT id FROM shop.users WHERE email = 'x' UNION SELECT 1)",
+		"SELECT * FROM shop.users UNION ALL SELECT * FROM shop.users",
+		"SELECT u.* FROM shop.users u UNION SELECT * FROM shop.orders",
+		"SELECT * FROM (SELECT id FROM shop.users UNION SELECT email FROM shop.users) s",
 		"SELECT * FROM (SELECT * FROM shop.users) AS t(a, b)",
 		"SELECT * RENAME (email AS e) FROM shop.users",
 		"SELECT u FROM shop.users u",

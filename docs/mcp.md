@@ -16,8 +16,10 @@ To reach it from other machines, with sign-in and per-person sources, see
 | `describe` | `table` (`shop.public.orders`, `hive.default.events`, or `sales` for files) | columns, types, nullability |
 | `peek` | `table`, `rows` (default 5, at most 50) | sample rows |
 | `query` | `sql`, `source` (for redshift/trino/presto), `max_rows` (default 200) | `{columns, rows, row_count, truncated, masked_columns}` |
+| `definitions` | `search` (words from the question) or `names` (table names, comma-separated) | the repository's definitions of the matching tables; listed only with a `--context` from arche 1.8+ |
 
-All five are marked read-only (`readOnlyHint`).
+All are marked read-only (`readOnlyHint`). `definitions` reads no source: it searches the
+definitions loaded at startup.
 
 ## What the agent cannot do
 
@@ -47,6 +49,11 @@ and then locks it:
   [arche](https://github.com/KooEric/arche) (`arche.py REPO --fons` writes the file): which
   tables the code reads, how it joins them, which rows it keeps and how it computes columns.
   The schema at startup then lists the columns of those tables and only the names of the rest.
+  A repository whose definitions do not all fit (arche's text stays under about 4,000
+  characters) gets only the table names in the instructions; the agent calls `definitions`
+  with words from the question (`repeat buyers`) and gets the few that match: their rows kept
+  (`WHERE`, `HAVING`), joins, column expressions and the SQL's comments. Matching weighs words in
+  the table name, then in its comments, then in its SQL, rare words more than common ones.
 - **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
   from every error message.
 - **The source's policy.** A `policy` in `sources.yaml` limits which tables may be read, masks
