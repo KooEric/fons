@@ -11,10 +11,13 @@ import (
 // checkMasked keeps a policy's masked columns masked. Results are masked by column name,
 // so a query may name a masked column only as a plain item of a select list, where it
 // keeps its name. Filtering, joining, computing on or renaming it is refused, and so are
-// the SQL forms that can rename columns without naming them (UNION, column aliases on a
-// table or a CTE, RENAME/REPLACE/COLUMNS on *, PIVOT, a whole row as a value, a column
-// by position). Inside a subquery used as a value (scalar, IN, EXISTS, ARRAY) the result
-// column takes another name, so there a masked column may not be named at all.
+// the SQL forms that can rename columns without naming them (column aliases on a table or
+// a CTE, RENAME/REPLACE/COLUMNS on *, PIVOT, a whole row as a value, a column by position).
+// Inside a subquery used as a value (scalar, IN, EXISTS, ARRAY) the result column takes
+// another name, so there a masked column may not be named at all. The same holds inside
+// UNION, INTERSECT and EXCEPT: a later branch's columns take the first branch's names, and
+// INTERSECT/EXCEPT test values, so a set operation may run only when none of its branches
+// names a masked column or uses *, which could bring one in.
 func checkMasked(refs engine.Refs, srcs []config.Entry) error {
 	masked := map[string]bool{}
 	for _, c := range config.MaskColumns(srcs...) {
@@ -35,6 +38,7 @@ type maskWalk struct {
 	source string
 	err    error
 	inExpr int // depth of subqueries used as values, where no masked column may be named
+	inSet  int // depth of set operations (UNION, INTERSECT, EXCEPT), the same, and no *
 }
 
 func (m *maskWalk) fail(format string, a ...any) {
@@ -82,7 +86,11 @@ func (m *maskWalk) walk(v any) {
 func (m *maskWalk) node(x map[string]any) {
 	switch x["type"] {
 	case "SET_OPERATION_NODE":
-		m.fail("UNION, INTERSECT and EXCEPT are not allowed while columns are masked")
+		m.inSet++
+		for _, c := range x {
+			m.walk(c)
+		}
+		m.inSet--
 		return
 	case "PIVOT":
 		m.fail("PIVOT and UNPIVOT are not allowed while columns are masked")
@@ -127,6 +135,10 @@ func (m *maskWalk) node(x map[string]any) {
 		m.inExpr--
 		return
 	}
+	if x["class"] == "STAR" && m.inSet > 0 && m.inExpr == 0 {
+		m.fail("* inside UNION, INTERSECT or EXCEPT is not allowed while columns are masked; name the columns")
+		return
+	}
 	if x["class"] == "STAR" {
 		if nonEmpty(x["rename_list"]) || nonEmpty(x["replace_list"]) || x["columns"] == true || x["expr"] != nil {
 			m.fail("RENAME, REPLACE and COLUMNS() on * are not allowed while columns are masked")
@@ -138,6 +150,10 @@ func (m *maskWalk) node(x map[string]any) {
 		if len(names) > 0 {
 			last, _ := names[len(names)-1].(string)
 			if m.masked[strings.ToLower(last)] {
+				if m.inSet > 0 {
+					m.fail("column %s is masked; it may not be named inside UNION, INTERSECT or EXCEPT", last)
+					return
+				}
 				m.fail("column %s is masked; it may only be selected as it is, not filtered, computed on or renamed", last)
 				return
 			}
@@ -170,7 +186,7 @@ func (m *maskWalk) node(x map[string]any) {
 // plainMasked reports a select item that is a masked column kept under its own name.
 func (m *maskWalk) plainMasked(v any) bool {
 	x, ok := v.(map[string]any)
-	if !ok || m.inExpr > 0 || x["class"] != "COLUMN_REF" {
+	if !ok || m.inExpr > 0 || m.inSet > 0 || x["class"] != "COLUMN_REF" {
 		return false
 	}
 	names, _ := x["column_names"].([]any)

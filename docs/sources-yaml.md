@@ -53,7 +53,7 @@ fons writes both files with mode `0600`.
 | `files` | a path or glob ending in `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.xlsx` (optionally `.gz`/`.zst`), or a folder ending in `/` (Parquet, recursive). `s3://`, `gs://`, `r2://`, `https://` work too | a view over DuckDB `read_csv` / `read_json` / `read_parquet` / `read_xlsx` |
 | `postgres` | `postgres://user:${VAR}@host:port/db` | DuckDB `postgres` extension, `READ_ONLY` |
 | `mysql` | `mysql://user:${VAR}@host:port/db` | DuckDB `mysql` extension, `READ_ONLY` |
-| `sqlite` | a file path, or `sqlite:<path>` | DuckDB `sqlite` extension, `READ_ONLY` |
+| `sqlite` | a file path, or `sqlite:<path>` | DuckDB `sqlite` extension, `READ_ONLY`. Queries are DuckDB SQL; `julianday()` is added with SQLite's values, so SQLite or D1 code that uses it runs as written |
 | `duckdb` | a `.duckdb` file path | `ATTACH ... (READ_ONLY)` |
 | `redshift` | `redshift://user:${VAR}@host:5439/db`, optional `?sslmode=` (default `require`) | Postgres wire protocol (pgx, simple protocol); query runs inside Redshift |
 | `trino` | `trino://user:${VAR}@host[:443]/catalog[/schema]`; `trino+http://` without TLS (port 8080) | Trino client; query runs inside Trino. Hive, Iceberg and Delta tables are reached through its catalogs |
@@ -95,7 +95,7 @@ A source may carry a `policy`, written by hand. fons applies it to `fons sql`, `
 |---|---|
 | `allow` | Only these tables may be read. Patterns are `schema.table`, with `*` and `?` inside a part, compared from the right: `sales.*` matches `sales.orders` and `hive.sales.orders`. Trino and Presto may name the catalog (`hive.sales.*`). A table without a schema gets the source's default one (Postgres `public`, DuckDB and SQLite `main`, MySQL the URL's database, remote kinds their URL's schema). |
 | `deny` | These tables may never be read. Same patterns; deny wins. |
-| `mask` | Column names shown as `•••` in every answer, besides those fons masks by name. A query may select such a column only as it is: filtering, grouping, computing on or renaming it is refused, and so are forms that rename columns without naming them (`UNION`, `AS t(a, b)`, `WITH c(a, b)`, `* RENAME`, `COLUMNS()`, `PIVOT`, a whole row as a value, `#1`, `ORDER BY 2`, `JOIN ... USING`). Inside a subquery used as a value (`(SELECT ...)`, `IN (SELECT ...)`, `ARRAY(SELECT ...)`) it may not be named at all. `fons pull` refuses to write it. |
+| `mask` | Column names shown as `•••` in every answer, besides those fons masks by name. A query may select such a column only as it is: filtering, grouping, computing on or renaming it is refused, and so are forms that rename columns without naming them (`AS t(a, b)`, `WITH c(a, b)`, `* RENAME`, `COLUMNS()`, `PIVOT`, a whole row as a value, `#1`, `ORDER BY 2`, `JOIN ... USING`). Inside a subquery used as a value (`(SELECT ...)`, `IN (SELECT ...)`, `ARRAY(SELECT ...)`) it may not be named at all, and neither inside `UNION`, `INTERSECT` or `EXCEPT`, whose branches may not use `*` either; a set operation over other columns runs. `fons pull` refuses to write it. |
 | `max_rows` | At most this many rows per answer of `sql`, `peek` and MCP tools, below `--max-rows`. |
 | `max_scan_rows` | `redshift`, `trino`, `presto` only. Before running, fons asks the engine for the plan (`EXPLAIN`, which runs nothing) and refuses when the estimated rows read pass this. Trino: `EXPLAIN (TYPE IO, FORMAT JSON)`; Presto and Redshift: the scan estimates of the text plan. A table without statistics has no estimate, so the query is refused. |
 
