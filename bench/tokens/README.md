@@ -103,3 +103,28 @@ The direct agent always made three Bash calls: `ls`/`grep -ril <keyword>` with `
 `.schema`, then `cat` of the matched models (all four in 2 of 6 runs), then the SQL. The
 fons-arche agent wrote one query from the digest. With four small models the repository is
 cheap to read; a larger one would widen the gap.
+
+### Checking a change before it is merged (with Libra)
+
+`questions_verify.json` gives each run a git repository whose last commit changes one model
+in `repo/` (filter widened, date moved, margin formula, a no-op refactor, filter removed) and
+asks what the change does to the model's result: row counts, or the change in a total and
+the number of rows whose value changed. Gold values are computed in SQLite outside the
+agent's reach. The direct arm has Bash with `sqlite3` and `git`. The libra arm has Bash
+limited to `libra`, `git` and `cat`; `libra diff` (de-libra, KooEric/de-arsenal#130) runs the
+old and new model inside the fons source and returns aggregates only, with the changed line
+from arche runs of both commits (made once per question). Data: `make_duckdb.py` copies the
+SQLite file for libra.
+Run: `--questions questions_verify.json --repo repo --arms direct,libra --duckdb ... --arche ...`.
+
+| arm | correct | median input | median output | median turns | median seconds | cost of 15 |
+|---|---|---|---|---|---|---|
+| direct (Bash + sqlite3 + git) | 15/15 | 12,714 | 695 | 4 | 7.3 | $0.179 |
+| libra (fons source + arche) | 15/15 | 9,006 | 419 | 3 | 5.4 | $0.122 |
+
+Both arms got every answer right, so the difference is cost: 29% fewer input tokens, 40%
+fewer output tokens, 32% lower cost, about a quarter less time. The direct agent read the
+diff, then wrote its own before/after queries; the libra agent read the model and git log,
+then made one `libra diff` call and copied the numbers. The libra agent never had raw access
+to the database. The changes are small and the data is local; larger models or a remote
+warehouse were not measured here.
