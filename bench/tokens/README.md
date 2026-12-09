@@ -84,3 +84,22 @@ remote path); the direct arm uses `psql`.
 found it through `\dt` or `information_schema`. fons runs started with
 `list_tables columns=true`, then one or two queries. The query latency of a real Redshift
 cluster is not modelled: both arms would pay it per call, and fons makes fewer calls.
+
+### Questions that need the company's definitions
+
+`questions_repo.json` asks 6 questions in business terms ("net revenue", "active customers")
+whose answers depend on the SQL models in `repo/`. The direct arm gets a copy of `repo/` as
+its working folder; `fons-arche` gets `repo-fons-context.json`, written by
+`arche.py repo --fons` (KooEric/arche#52); `fons-after` gets neither.
+Run: `--questions questions_repo.json --repo repo --arms direct,fons-after,fons-arche`.
+
+| arm | correct | median input | median output | median turns | cost |
+|---|---|---|---|---|---|
+| direct (Bash + sqlite3 + repo) | 18/18 | 14,704 | 527 | 4 | $0.225 |
+| fons-after (no context) | 0/18 | 10,556 | 813 | 4 | $0.295 |
+| fons-arche | 18/18 | 6,822 | 293 | 2 | $0.160 |
+
+The direct agent always made three Bash calls: `ls`/`grep -ril <keyword>` with `.tables` or
+`.schema`, then `cat` of the matched models (all four in 2 of 6 runs), then the SQL. The
+fons-arche agent wrote one query from the digest. With four small models the repository is
+cheap to read; a larger one would widen the gap.

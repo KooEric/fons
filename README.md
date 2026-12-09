@@ -186,6 +186,22 @@ start of each session (a cache write costs more than the cache reads it saves in
 two-turn session). The agent also gets fons's read-only lock, masking, source policy and
 audit record.
 
+**With arche, on questions that need the company's definitions** ("net revenue", "active
+customers", "revenue" meaning delivered orders only), the gap widens. The shell agent got a
+copy of the analytics code (four SQL models) to read; fons got arche's summary of the same
+code through `fons mcp --context` ([bench/tokens](bench/tokens), 6 questions, 3 runs each):
+
+| | correct | median input tokens | median turns | cost of 18 runs |
+|---|---|---|---|---|
+| Bash + `sqlite3` + the code | 18/18 | 14,704 | 4 | $0.225 |
+| fons without context | 0/18 | 10,556 | 4 | $0.295 |
+| fons + arche context | 18/18 | 6,822 | 2 | $0.160 |
+
+With the context the agent answered with one query, using 54% fewer input tokens and costing
+29% less than the shell agent, which had to grep and read the models first. Without it,
+fons alone got every answer wrong, because nothing told it the definitions. The sample code
+is four small files; a larger repository costs the shell agent more to read.
+
 ### Policy and audit record
 
 Give a source a `policy` in `sources.yaml` and fons enforces it for the CLI and for agents:
