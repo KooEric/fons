@@ -22,6 +22,23 @@ python3 run.py --db shop.sqlite --fons-before ./fons-main --fons-after ./fons \
 python3 report.py results.jsonl
 ```
 
+On your own data (keep the database, questions and transcripts out of git):
+
+```sh
+python3 run.py --db app.sqlite --questions my-questions.json --repo ~/my-analytics-repo \
+  --source app --policy policy.yaml --context fons-context.json \
+  --arms direct,fons-after,fons-arche --reps 3 --out runs/app.jsonl
+```
+
+- `--source NAME` names the fons source the fons arms use (default `shop`).
+- `--policy FILE` puts a source policy (a YAML mapping: `deny`, `mask`, `max_rows`, ...) on it,
+  so the runs also show what the policy refused.
+- Each fons run's record gets `audit`: fons's own audit entries for that run (`fons log
+  --json`: the SQL, rows returned, `ok` / `refused` / `error` and the reason).
+- `--libra-sqlite` (change questions, `libra` arm): the models are SQLite SQL (a D1 app, say),
+  so libra runs them with `--engine sqlite --database --db` (de-arsenal after 1.4.0).
+  Model files may be `create view x as ...` as well as `create table x as ...`.
+
 Runs use the account `claude` is signed in to. Results and transcripts stay local
 (`results*.jsonl`, `*-transcripts/` are ignored by git).
 

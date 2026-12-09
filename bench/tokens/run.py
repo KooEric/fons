@@ -26,7 +26,7 @@ BASE = ("You are a data analyst answering a question about a company's data. Wor
         "Finish your reply with one final line of the form `ANSWER: <answer>`.")
 HOW = {
     "direct": "The data is in a SQLite database file at {db}. Query it with the sqlite3 command-line tool through Bash.",
-    "fons": "The data is available through the fons tools (source name: shop).",
+    "fons": "The data is available through the fons tools (source name: {source}).",
     "psql": "The data is in a Redshift-compatible PostgreSQL warehouse. Query it with the psql command-line tool "
             "through Bash; the connection settings are already in the environment (PGHOST, PGPORT, PGUSER, "
             "PGDATABASE, PGPASSWORD), so plain `psql` connects.",
@@ -42,7 +42,7 @@ def gold(db, q):
 
 def model_query(sql):
     """The SELECT inside a `create table x as select ...` model file."""
-    return re.sub(r"(?is)^.*?create\s+table\s+\S+\s+as\s+", "", sql).strip().rstrip(";")
+    return re.sub(r"(?is)^.*?create\s+(?:table|view)\s+\S+\s+as\s+", "", sql).strip().rstrip(";")
 
 
 def changed_sql(q, repo):
@@ -149,9 +149,17 @@ def verify_setup(arm, q, args, work):
     os.makedirs(home, exist_ok=True)
     env = {"FONS_HOME": home, "XDG_STATE_HOME": os.path.join(work, ".state"),
            "PATH": os.path.dirname(os.path.abspath(args.libra)) + os.pathsep + os.environ["PATH"]}
-    subprocess.run([args.fons_after, "add", "shop", os.path.abspath(args.duckdb)], env={**os.environ, **env},
-                   check=True, capture_output=True)
-    sp = BASE + " " + VERIFY_NOTE + " " + LIBRA_HOW.format(head=head, base=base)
+    if not args.libra_sqlite:
+        subprocess.run([args.fons_after, "add", "shop", os.path.abspath(args.duckdb)], env={**os.environ, **env},
+                       check=True, capture_output=True)
+    how = LIBRA_HOW.format(head=head, base=base)
+    if args.libra_sqlite:
+        # The models are SQLite SQL (a D1 app): libra runs them in SQLite itself.
+        how = (how.replace("The warehouse is the fons source `shop`.", "The data is the SQLite file "
+                           f"{os.path.abspath(args.db)}; its SQL is SQLite's.")
+                  .replace("--source shop", f"--engine sqlite --database {os.path.abspath(args.db)}")
+               + " A one-row summary model has no key: leave --key out and libra compares column totals.")
+    sp = BASE + " " + VERIFY_NOTE + " " + how
     return ["--tools", "Bash", "--allowedTools", "Bash(libra:*),Bash(git:*),Bash(cat:*)",
             "--system-prompt", sp], env
 
@@ -179,15 +187,36 @@ def arm_setup(arm, args, work, q=None):
         target = f"redshift://{args.pg_env['PGUSER']}:${{PGPASSWORD}}@{args.pg_env['PGHOST']}:{args.pg_env['PGPORT']}/{args.pg_env['PGDATABASE']}?sslmode=disable"
     else:
         target = os.path.abspath(args.db)
-    subprocess.run([binary, "add", "shop", target], env={**os.environ, **env},
+    subprocess.run([binary, "add", args.source, target], env={**os.environ, **env},
                    check=True, capture_output=True)
+    if args.policy:
+        add_policy(home, args.source, args.policy)
     mcp_args = ["mcp"] + (["--format", "json"] if arm == "fons-json" else [])
     if arm == "fons-arche":
         mcp_args += ["--context", os.path.abspath(args.context)]
     cfg = os.path.join(work, "mcp.json")
     json.dump({"mcpServers": {"fons": {"command": os.path.abspath(binary), "args": mcp_args, "env": env}}}, open(cfg, "w"))
-    sp = BASE + " " + HOW["fons"] + ((" " + FONS_REPO_NOTE) if args.repo else "")
+    sp = BASE + " " + HOW["fons"].format(source=args.source) + ((" " + FONS_REPO_NOTE) if args.repo else "")
     return ["--tools", "", "--allowedTools", "mcp__fons", "--mcp-config", cfg, "--system-prompt", sp], {}
+
+
+def add_policy(home, source, policy_file):
+    """Puts a policy (a YAML mapping in policy_file) on the source in this run's sources.yaml."""
+    import yaml
+    path = os.path.join(home, "sources.yaml")
+    doc = yaml.safe_load(open(path))
+    doc["sources"][source]["policy"] = yaml.safe_load(open(policy_file))
+    yaml.safe_dump(doc, open(path, "w"), sort_keys=False)
+
+
+def audit_summary(work, binary):
+    """What fons's audit record says this run read and refused (aggregates only)."""
+    env = {**os.environ, "FONS_HOME": os.path.join(work, "fons-home"), "XDG_STATE_HOME": os.path.join(work, "state")}
+    p = subprocess.run([binary, "log", "--since", "24h", "--json"], env=env, capture_output=True, text=True)
+    rows = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+    if not rows and p.stdout.strip().startswith("["):
+        rows = json.loads(p.stdout)
+    return rows
 
 
 def run_one(arm, q, rep, args):
@@ -239,6 +268,9 @@ def run_one(arm, q, rep, args):
         "error": None if final else (p.stderr[-500:] or "no result"),
     }
     rec["total_input_tokens"] = rec["input_tokens"] + rec["cache_creation_input_tokens"] + rec["cache_read_input_tokens"]
+    if arm.startswith("fons"):
+        binary = args.fons_before if arm == "fons-before" else args.fons_after
+        rec["audit"] = audit_summary(work, binary)
     with open(os.path.join(args.transcripts, f"{arm}-{q['id']}-{rep}.jsonl"), "w") as f:
         f.write(p.stdout)
     return rec
@@ -267,7 +299,11 @@ def main():
     ap.add_argument("--libra", default=shutil.which("libra") or "libra",
                     help="libra binary for the libra arm (change questions, questions_verify.json)")
     ap.add_argument("--duckdb", help="DuckDB copy of --db for the libra arm (make it with make_duckdb.py)")
+    ap.add_argument("--libra-sqlite", action="store_true",
+                    help="libra arm: run the models in SQLite itself (libra --engine sqlite --database --db)")
     ap.add_argument("--arche", default="", help="arche's skills/arche/scripts folder, for the libra arm")
+    ap.add_argument("--source", default="shop", help="fons source name the fons arms use")
+    ap.add_argument("--policy", default="", help="YAML file with a fons source policy for the fons arms")
     ap.add_argument("--arche-cache", default=os.path.join(tempfile.gettempdir(), "fonsbench-arche"))
     args = ap.parse_args()
     args.pg_env = {}
