@@ -165,22 +165,25 @@ recorded with their name. Guide: [docs/remote-mcp.md](docs/remote-mcp.md).
 
 ### Token use
 
-Going through fons does not cost an agent more tokens than reading the database with a
-shell. We ran Claude Code (Sonnet) on 10 analytics questions against the same SQLite file,
-3 times each, once with only Bash and `sqlite3` and once with only fons; every run answered
-correctly ([bench/tokens](bench/tokens)):
+An agent spends no more tokens going through fons than reading the database itself, and
+fewer on a warehouse. We gave Claude Code (Sonnet) 10 analytics questions, 3 runs each,
+with either only a shell or only fons ([bench/tokens](bench/tokens)):
 
-| | median input tokens | median output tokens | median turns | cost of 30 runs |
+| | correct | median input tokens | median turns | cost of 30 runs |
 |---|---|---|---|---|
-| Bash + `sqlite3` | 8,950 | 374 | 3 | $0.26 |
-| fons before this change (JSON replies) | 10,897 | 526 | 6 | $0.34 |
-| fons now (compact replies) | 9,085 | 421 | 3 | $0.33 |
+| Redshift (Postgres stand-in), `psql` | 29/30 | 14,954 | 5 | $0.338 |
+| Redshift (Postgres stand-in), fons | 30/30 | 11,798 | 4 | $0.337 |
+| local SQLite file, `sqlite3` | 30/30 | 8,950 | 3 | $0.255 |
+| local SQLite file, fons | 30/30 | 8,690 | 3 | $0.296 |
 
-Compact replies, `list_tables columns=true` and fewer-call hints cut fons's own input by
-about a sixth and its turns from 6 to 3. A local SQLite file with a shell is the easiest case
-for direct access, since `.schema` prints every table in a few hundred tokens, and there the
-shell is still about 20% cheaper, because fons's schema reply is longer. What fons adds for
-the same input tokens is the read-only lock, masking, the source policy and the audit record.
+On the warehouse, fons used 21% fewer input tokens and one turn less at the same cost:
+`psql` first looked for tables in the wrong schema, while fons's `list_tables columns=true`
+shows every table and its columns in one call. A local SQLite file with a shell is the
+easiest case for direct access, since `.schema` prints a small schema in a few hundred
+tokens; there input is even, and the shell is about 14% cheaper because fons's schema reply
+is longer. Either way the agent also gets fons's read-only lock, masking, source policy and
+audit record. Compact replies cut fons's own input by about a fifth and its turns from 6
+to 3 compared with JSON replies.
 
 ### Policy and audit record
 

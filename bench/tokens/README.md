@@ -56,3 +56,25 @@ What the transcripts show:
 - This is the friendliest case for direct access: a local file, a shell, and a 12-table
   schema that `.schema` prints compactly. It says nothing yet about remote warehouses, large
   catalogs, or runs where the agent may not see raw personal data.
+
+Round 3 (`runs/2026-12-09-sonnet-r3.jsonl`, fons arm only) shortens type names in
+`columns=true` replies: fons 8,690 median input, 3 turns, $0.296, 30/30 (direct in round 2:
+8,950, 3 turns, $0.255).
+
+### Redshift stand-in
+
+`load_pg.py` loads the same data into Postgres under an `analytics` schema, with
+`svv_tables`/`svv_columns` views as in CI. fons reaches it as a `redshift://` source (the
+remote path); the direct arm uses `psql`.
+
+| run | arm | correct | median input | median output | median turns | cost |
+|---|---|---|---|---|---|---|
+| `redshift.jsonl` | psql | 29/30 | 14,954 | 510 | 5 | $0.338 |
+| `redshift.jsonl` | fons (no remote `columns=true` yet) | 30/30 | 13,220 | 536 | 5 | $0.312 |
+| `redshift-r2.jsonl` | fons (`columns=true` on remote) | 30/30 | 11,908 | 488 | 4 | $0.347 |
+| `redshift-r3.jsonl` | fons (short type names) | 30/30 | 11,798 | 512 | 4 | $0.337 |
+
+`psql` usually started with `\d orders` or `\dt`, missed the `analytics` schema, and
+found it through `\dt` or `information_schema`. fons runs started with
+`list_tables columns=true`, then one or two queries. The query latency of a real Redshift
+cluster is not modelled: both arms would pay it per call, and fons makes fewer calls.
