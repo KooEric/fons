@@ -1,0 +1,46 @@
+package mcp
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestCompactFormat(t *testing.T) {
+	policySetup(t)
+	r := session(t, New(Options{Format: "compact"}),
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"t","version":"1"}}}`,
+		call(2, "query", map[string]any{"sql": "select id, email, 1234567.5::double AS big, NULL AS n, 'a\tb\nc' AS odd from wh.users order by id"}),
+		call(3, "list_tables", map[string]any{"source": "wh", "columns": true}),
+		call(4, "list_sources", map[string]any{}),
+		call(5, "peek", map[string]any{"table": "users"}),
+	)
+	got, isErr := text(t, r[2])
+	want := "id\temail\tbig\tn\todd\n1\t•••\t1234567.5\tNULL\ta b\\nc\n2\t•••\t1234567.5\tNULL\ta b\\nc\n(2 rows; cut at the row cap; aggregate in SQL, or pass a larger max_rows; masked: email)"
+	if isErr || got != want {
+		t.Errorf("compact query:\n%q\nwant\n%q", got, want)
+	}
+	got, _ = text(t, r[3])
+	if !strings.Contains(got, "main.users\t3\tid INTEGER, email VARCHAR, note VARCHAR") || strings.Contains(got, "salaries") {
+		t.Errorf("list_tables columns=true: %s", got)
+	}
+	got, _ = text(t, r[4])
+	if !strings.Contains(got, "wh\tduckdb\tlocal") {
+		t.Errorf("list_sources: %s", got)
+	}
+	got, _ = text(t, r[5])
+	if !strings.HasPrefix(got, "id\temail\tplan\n") || !strings.Contains(got, "long text cut") {
+		t.Errorf("peek: %s", got)
+	}
+}
+
+func TestPeekCutsLongCells(t *testing.T) {
+	long := strings.Repeat("x", 200)
+	got := compact("peek", map[string]any{"columns": []string{"a"}, "rows": [][]any{{long}}})
+	if strings.Contains(got, long) || !strings.Contains(got, "…") {
+		t.Errorf("peek kept a 200-character cell: %s", got)
+	}
+	got = compact("query", map[string]any{"columns": []string{"a"}, "rows": [][]any{{long}}})
+	if !strings.Contains(got, long) {
+		t.Errorf("query must not cut cells")
+	}
+}

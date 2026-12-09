@@ -38,6 +38,9 @@ type Options struct {
 	Timeout     time.Duration
 	MaxRows     int  // hard cap on rows returned by one call
 	NoMask      bool // show sensitive columns (the person chose this with --no-mask)
+	// Format is how results reach the agent: "compact" (tab-separated text, fewer tokens)
+	// or "json" (the default here, for programs that parse the reply).
+	Format string
 	// GlobalOnly serves only the global sources.yaml, never a project file in the
 	// folder the server was started in (the HTTP server sets it).
 	GlobalOnly bool
@@ -191,8 +194,9 @@ func tools() []map[string]any {
 			"description": "List the data sources the user registered with fons: name, kind (postgres, mysql, sqlite, duckdb, files, redshift, trino, presto, snowflake) and whether queries run remotely.",
 			"inputSchema": obj(map[string]any{}), "annotations": ro},
 		{"name": "list_tables", "title": "List tables",
-			"description": "List the tables of a database source, or the columns of a file source. For remote sources an optional schema narrows the list (Spark on Databricks: catalog.schema).",
-			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources.")}, "source"), "annotations": ro},
+			"description": "List the tables of a database source, or the columns of a file source. With columns=true each table also lists its columns and types, so one call replaces a describe per table. For remote sources an optional schema narrows the list (Spark on Databricks: catalog.schema).",
+			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources."),
+				"columns": map[string]any{"type": "boolean", "description": "Also list each table's columns and types (local sources)."}}, "source"), "annotations": ro},
 		{"name": "describe", "title": "Describe a table",
 			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files.",
 			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or sales for a file source.")}, "table"), "annotations": ro},
@@ -254,7 +258,7 @@ func (s *Server) call(ctx context.Context, sess *clientSession, name string, arg
 	case "list_sources":
 		v, err = listSources(all)
 	case "list_tables":
-		v, err = s.listTables(ctx, all, argString(args, "source"), argString(args, "schema"))
+		v, err = s.listTables(ctx, all, argString(args, "source"), argString(args, "schema"), argBool(args, "columns"))
 	case "describe":
 		v, err = s.describe(ctx, all, argString(args, "table"))
 	case "peek":
@@ -268,6 +272,9 @@ func (s *Server) call(ctx context.Context, sess *clientSession, name string, arg
 	}
 	if err != nil {
 		return failure(err, every)
+	}
+	if s.opt.Format == "compact" {
+		return map[string]any{"content": []map[string]any{{"type": "text", "text": compact(name, v)}}}
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -290,15 +297,17 @@ func failure(err error, all []config.Entry) map[string]any {
 	return map[string]any{"content": []map[string]any{{"type": "text", "text": msg}}, "isError": true}
 }
 
+// sourceInfo is one entry of list_sources.
+type sourceInfo struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Remote bool   `json:"remote,omitempty"`
+}
+
 func listSources(all []config.Entry) (any, error) {
-	type src struct {
-		Name   string `json:"name"`
-		Kind   string `json:"kind"`
-		Remote bool   `json:"remote,omitempty"`
-	}
-	out := make([]src, 0, len(all))
+	out := make([]sourceInfo, 0, len(all))
 	for _, e := range all {
-		out = append(out, src{e.Name, e.Kind, config.IsRemote(e.Kind)})
+		out = append(out, sourceInfo{e.Name, e.Kind, config.IsRemote(e.Kind)})
 	}
 	return map[string]any{"sources": out}, nil
 }
@@ -392,12 +401,15 @@ func (s *Server) remoteRows(ctx context.Context, src config.Entry, q string, use
 	return s.collect(rows, max, src)
 }
 
-func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schema string) (any, error) {
+func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schema string, columns bool) (any, error) {
 	src, err := find(all, name)
 	if err != nil {
 		return nil, err
 	}
 	if config.IsRemote(src.Kind) {
+		if columns {
+			return nil, fmt.Errorf("columns=true is for local sources; %s is a %s source: list its tables, then describe the ones you need", src.Name, src.Kind)
+		}
 		c, err := remote.Open(src)
 		if err != nil {
 			return nil, err
@@ -432,6 +444,13 @@ func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schem
 	defer e.Close()
 	q := fmt.Sprintf(`SELECT schema_name || '.' || table_name AS "table", estimated_size AS rows_estimate
 FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name))
+	if columns {
+		q = fmt.Sprintf(`SELECT t.schema_name || '.' || t.table_name AS "table", t.estimated_size AS rows_estimate,
+  string_agg(c.column_name || ' ' || c.data_type, ', ' ORDER BY c.column_index) AS columns
+FROM duckdb_tables() t JOIN duckdb_columns() c
+  ON c.database_name = t.database_name AND c.schema_name = t.schema_name AND c.table_name = t.table_name
+WHERE t.database_name = %s GROUP BY ALL ORDER BY 1`, engine.Quote(src.Name))
+	}
 	if src.Kind == config.KindFiles {
 		q = fmt.Sprintf("SELECT column_name, column_type FROM (DESCRIBE %s)", engine.Ident(src.Name))
 	}
@@ -582,6 +601,11 @@ func argString(args map[string]any, k string) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+func argBool(args map[string]any, k string) bool {
+	v, _ := args[k].(bool)
+	return v
 }
 
 func argInt(args map[string]any, k string, d int) int {

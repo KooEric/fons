@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Token benchmark: the same analytics questions, answered by Claude Code reading a database
+directly (sqlite3 through Bash) and through fons (MCP tools only).
+
+Each run is a fresh `claude -p` in an empty folder with the same short system prompt; the
+only difference between arms is how the agent reaches the data. Usage, turns, cost and the
+answer come from Claude Code's own stream-json output.
+
+  python3 run.py --db shop.sqlite --fons-before ./fons-main --fons-after ./fons-branch \
+      --arms direct,fons-before,fons-after --reps 3 --jobs 4 --out results.jsonl
+"""
+import argparse, concurrent.futures as cf, json, os, re, sqlite3, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+BASE = ("You are a data analyst answering a question about a company's data. Work efficiently. "
+        "Finish your reply with one final line of the form `ANSWER: <answer>`.")
+HOW = {
+    "direct": "The data is in a SQLite database file at {db}. Query it with the sqlite3 command-line tool through Bash.",
+    "fons": "The data is available through the fons tools (source name: shop).",
+}
+
+
+def gold(db, q):
+    row = sqlite3.connect(db).execute(q["gold"]).fetchone()
+    return list(row)
+
+
+def numbers(s):
+    s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)
+    return [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", s)]
+
+
+def score(answer, expected, tol):
+    if answer is None:
+        return False
+    for want, t in zip(expected, tol):
+        if t == "ids":
+            ids = set(re.findall(r"\d+", answer))
+            if not set(str(want).split(",")) <= ids:
+                return False
+        elif t is None:
+            if str(want).lower() not in answer.lower():
+                return False
+        elif not any(abs(n - float(want)) <= t + 1e-9 for n in numbers(answer)):
+            return False
+    return True
+
+
+def arm_setup(arm, args, work):
+    """Returns (claude args, env) for one arm."""
+    if arm == "direct":
+        sp = BASE + " " + HOW["direct"].format(db=os.path.abspath(args.db))
+        return ["--tools", "Bash", "--allowedTools", "Bash", "--system-prompt", sp], {}
+    binary = {"fons-before": args.fons_before, "fons-after": args.fons_after, "fons-json": args.fons_after}[arm]
+    home = os.path.join(work, "fons-home")
+    os.makedirs(home, exist_ok=True)
+    env = {"FONS_HOME": home, "XDG_STATE_HOME": os.path.join(work, "state")}
+    subprocess.run([binary, "add", "shop", os.path.abspath(args.db)], env={**os.environ, **env},
+                   check=True, capture_output=True)
+    mcp_args = ["mcp"] + (["--format", "json"] if arm == "fons-json" else [])
+    cfg = os.path.join(work, "mcp.json")
+    json.dump({"mcpServers": {"fons": {"command": os.path.abspath(binary), "args": mcp_args, "env": env}}}, open(cfg, "w"))
+    sp = BASE + " " + HOW["fons"]
+    return ["--tools", "", "--allowedTools", "mcp__fons", "--mcp-config", cfg, "--system-prompt", sp], {}
+
+
+def run_one(arm, q, rep, args):
+    work = tempfile.mkdtemp(prefix=f"fonsbench-{arm}-")
+    extra, env = arm_setup(arm, args, work)
+    cmd = ["claude", "-p", q["question"], "--output-format", "stream-json", "--verbose", "--model", args.model,
+           "--strict-mcp-config", "--setting-sources", "project", "--no-session-persistence",
+           "--max-turns", str(args.max_turns)] + extra
+    t0 = time.time()
+    p = subprocess.run(cmd, cwd=work, capture_output=True, text=True, env={**os.environ, **env}, timeout=args.timeout)
+    events = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+    final = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    tool_chars, tool_calls = 0, 0
+    for e in events:
+        if e.get("type") == "user":
+            for c in (e.get("message", {}).get("content") or []):
+                if isinstance(c, dict) and c.get("type") == "tool_result":
+                    tool_calls += 1
+                    body = c.get("content")
+                    tool_chars += len(body if isinstance(body, str) else json.dumps(body))
+    u = final.get("usage", {})
+    text = final.get("result") or ""
+    ans = None
+    for line in reversed(text.splitlines()):
+        if "ANSWER:" in line:
+            ans = line.split("ANSWER:", 1)[1].strip().strip("`*")
+            break
+    rec = {
+        "arm": arm, "question": q["id"], "rep": rep, "model": args.model,
+        "ok": score(ans, q["expected"], q["tol"]), "answer": ans, "expected": q["expected"],
+        "turns": final.get("num_turns"), "tool_calls": tool_calls, "tool_result_chars": tool_chars,
+        "input_tokens": u.get("input_tokens", 0), "cache_creation_input_tokens": u.get("cache_creation_input_tokens", 0),
+        "cache_read_input_tokens": u.get("cache_read_input_tokens", 0), "output_tokens": u.get("output_tokens", 0),
+        "cost_usd": final.get("total_cost_usd"), "seconds": round(time.time() - t0, 1),
+        "error": None if final else (p.stderr[-500:] or "no result"),
+    }
+    rec["total_input_tokens"] = rec["input_tokens"] + rec["cache_creation_input_tokens"] + rec["cache_read_input_tokens"]
+    with open(os.path.join(args.transcripts, f"{arm}-{q['id']}-{rep}.jsonl"), "w") as f:
+        f.write(p.stdout)
+    return rec
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--db", required=True)
+    ap.add_argument("--fons-before")
+    ap.add_argument("--fons-after")
+    ap.add_argument("--arms", default="direct,fons-after")
+    ap.add_argument("--only", default="", help="comma-separated question ids")
+    ap.add_argument("--reps", type=int, default=3)
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--model", default="sonnet")
+    ap.add_argument("--max-turns", type=int, default=25)
+    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--out", default="results.jsonl")
+    args = ap.parse_args()
+    args.transcripts = os.path.splitext(args.out)[0] + "-transcripts"
+    os.makedirs(args.transcripts, exist_ok=True)
+    qs = json.load(open(os.path.join(HERE, "questions.json")))
+    if args.only:
+        qs = [q for q in qs if q["id"] in args.only.split(",")]
+    for q in qs:
+        q["expected"] = gold(args.db, q)
+    jobs = [(a, q, r) for r in range(args.reps) for q in qs for a in args.arms.split(",")]
+    with cf.ThreadPoolExecutor(args.jobs) as ex, open(args.out, "a") as out:
+        for fut in cf.as_completed([ex.submit(run_one, a, q, r, args) for a, q, r in jobs]):
+            rec = fut.result()
+            out.write(json.dumps(rec) + "\n")
+            out.flush()
+            print(f"{rec['arm']:12} {rec['question']:22} rep{rec['rep']} ok={rec['ok']!s:5} turns={rec['turns']} "
+                  f"in={rec['total_input_tokens']} out={rec['output_tokens']} ${rec['cost_usd']}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
