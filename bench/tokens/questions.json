@@ -1,0 +1,87 @@
+[
+ {
+  "id": "channel_q3",
+  "question": "In Q3 2025 (July 1 to September 30, by order created_at), which sales channel brought in the most revenue from delivered orders (sum of orders.total_amount)? Give the channel and that revenue rounded to the nearest dollar.",
+  "gold": "SELECT channel, round(sum(total_amount)) FROM orders WHERE status='delivered' AND created_at >= '2025-07-01' AND created_at < '2025-10-01' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "tol": [
+   null,
+   2000
+  ]
+ },
+ {
+  "id": "top_category",
+  "question": "Which product category had the highest item revenue in 2025 from delivered orders, where item revenue is quantity * (unit_price - discount) from order_items? Give the category and the amount rounded to the nearest dollar.",
+  "gold": "SELECT p.category, round(sum(i.quantity*(i.unit_price-i.discount))) FROM order_items i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id WHERE o.status='delivered' AND o.created_at >= '2025-01-01' AND o.created_at < '2026-01-01' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "tol": [
+   null,
+   2000
+  ]
+ },
+ {
+  "id": "heavy_buyers",
+  "question": "How many customers have placed more than 3 orders (any status)?",
+  "gold": "SELECT count(*) FROM (SELECT customer_id FROM orders GROUP BY 1 HAVING count(*) > 3)",
+  "tol": [
+   0
+  ]
+ },
+ {
+  "id": "refund_country",
+  "question": "Which customer country has the highest refund rate? Refund rate = orders that have a refund / orders with status delivered or returned, by the customer's country. Give the country code and the rate as a percentage with one decimal.",
+  "gold": "SELECT c.country, round(100.0*count(DISTINCT r.order_id)/count(DISTINCT o.id),1) FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN refunds r ON r.order_id=o.id WHERE o.status IN ('delivered','returned') GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "tol": [
+   null,
+   0.15
+  ]
+ },
+ {
+  "id": "peak_month",
+  "question": "Which calendar month (YYYY-MM) had the most orders, counting every status? Give the month and the order count.",
+  "gold": "SELECT substr(created_at,1,7), count(*) FROM orders GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "tol": [
+   null,
+   0
+  ]
+ },
+ {
+  "id": "marketplace_delivery",
+  "question": "For delivered orders from the marketplace channel, what is the average time from shipped_at to delivered_at, in days, to one decimal?",
+  "gold": "SELECT round(avg(julianday(delivered_at)-julianday(shipped_at)),1) FROM orders WHERE status='delivered' AND channel='marketplace'",
+  "tol": [
+   0.051
+  ]
+ },
+ {
+  "id": "brand_margin",
+  "question": "Which brand has the highest gross margin rate on delivered orders? Margin rate = sum(quantity * (unit_price - discount - products.unit_cost)) / sum(quantity * (unit_price - discount)). Give the brand and the rate as a percentage with one decimal.",
+  "gold": "SELECT p.brand, round(100.0*sum(i.quantity*(i.unit_price-i.discount-p.unit_cost))/sum(i.quantity*(i.unit_price-i.discount)),1) FROM order_items i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id WHERE o.status='delivered' GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+  "tol": [
+   null,
+   0.15
+  ]
+ },
+ {
+  "id": "overview",
+  "question": "I'm new to this database. Which tables hold the sales data, and how many orders are there in total? Keep it short.",
+  "gold": "SELECT count(*) FROM orders",
+  "tol": [
+   0
+  ]
+ },
+ {
+  "id": "seoul_recent",
+  "question": "List the 5 most recent orders (by created_at) placed by customers in Seoul: order id, created_at and total_amount. In the ANSWER line give just the 5 order ids, comma-separated.",
+  "gold": "SELECT group_concat(id, ',') FROM (SELECT o.id FROM orders o JOIN customers c ON c.id=o.customer_id WHERE c.city='Seoul' ORDER BY o.created_at DESC LIMIT 5)",
+  "tol": [
+   "ids"
+  ]
+ },
+ {
+  "id": "vip_2025",
+  "question": "How many distinct customers whose notes mention VIP placed at least one order in 2025?",
+  "gold": "SELECT count(DISTINCT o.customer_id) FROM orders o JOIN customers c ON c.id=o.customer_id WHERE c.notes LIKE '%VIP%' AND o.created_at >= '2025-01-01' AND o.created_at < '2026-01-01'",
+  "tol": [
+   0
+  ]
+ }
+]

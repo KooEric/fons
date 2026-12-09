@@ -1,0 +1,13 @@
+{
+  "commit": "6a89bd781f1109bc0a9435a4259108f8aa2e9e7c",
+  "repo": "repo",
+  "tables": [
+    "shop.main.customers",
+    "shop.main.order_items",
+    "shop.main.orders",
+    "shop.main.products",
+    "shop.main.refunds"
+  ],
+  "text": "How the SQL in repo (commit 6a89bd7) reads these tables, found by arche 1.6.0. Each block is a table the code builds: what it reads, its joins, the rows it keeps and its columns. Use these definitions unless the question says otherwise.\nanalytics.active_customers (models/active_customers.sql:3) reads shop.main.orders\n  keeps: o.status = 'delivered' and o.created_at >= '2025-11-01' and o.channel <> 'marketplace'\n  columns: o.customer_id\nanalytics.delivered_revenue (models/delivered_revenue.sql:2) reads shop.main.orders, shop.main.customers\n  join: c.id = o.customer_id\n  keeps: o.status = 'delivered'\n  columns: o.channel; c.country; date_trunc('day', cast(o.created_at as timestamp)) as day; sum(o.total_amount) as revenue\nanalytics.item_margin (models/item_margin.sql:1) reads shop.main.products, shop.main.order_items, shop.main.orders\n  join: o.id = i.order_id\n  join: p.id = i.product_id\n  keeps: o.status = 'delivered'\n  columns: p.brand; p.category; sum(i.quantity * (i.unit_price - i.discount)) as item_revenue; sum(i.quantity * (i.unit_price - i.discount - p.unit_cost)) as gross_margin\nanalytics.net_revenue_monthly (models/net_revenue.sql:2) reads shop.main.orders, shop.main.refunds\n  join: r.order_id = o.id\n  keeps: o.status in ('delivered', 'returned')\n  columns: substr(o.created_at, 1, 7) as month; sum(o.total_amount) - coalesce(sum(r.refunded), 0) as net_revenue",
+  "version": 1
+}

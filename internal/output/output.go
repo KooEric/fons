@@ -119,6 +119,9 @@ func Print(w io.Writer, rows Rows, o Options) (Result, error) {
 // JSONValue is how a cell appears in JSON output: JSON-native types kept, the rest as text.
 func JSONValue(v any) any { return jsonValue(v) }
 
+// Text is how a cell appears in a table: NULL for nil, dates and times as ISO text.
+func Text(v any) string { return text(v) }
+
 func text(v any) string {
 	switch x := v.(type) {
 	case nil:

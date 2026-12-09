@@ -736,6 +736,9 @@ func cmdMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	timeout := fs.Duration("timeout", 60*time.Second, "longest a call may run")
 	maxRows := fs.Int("max-rows", 1000, "most rows one call may return")
 	noMask := fs.Bool("no-mask", false, "show sensitive columns to the agent")
+	format := fs.String("format", envOr("FONS_MCP_FORMAT", "compact"), "how results reach the agent: compact (tab-separated, fewer tokens) or json")
+	schemaHint := fs.Bool("schema-hint", envOr("FONS_MCP_SCHEMA_HINT", "1") != "0", "tell the agent local sources' tables and columns at startup (compact format)")
+	contextPath := fs.String("context", os.Getenv("FONS_MCP_CONTEXT"), "arche's fons-context.json: the repository's definitions, given to the agent at startup")
 	httpAddr := fs.String("http", "", "serve over HTTP at this address (host:port) instead of stdio")
 	cfgPath := fs.String("config", "", "server.yaml for --http (default next to the global sources.yaml)")
 	pos, err := parse(fs, args)
@@ -743,9 +746,18 @@ func cmdMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return err
 	}
 	if len(pos) != 0 {
-		return fail(exitError, "usage: fons mcp [--http host:port [--config server.yaml]] [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask]")
+		return fail(exitError, "usage: fons mcp [--http host:port [--config server.yaml]] [--memory 1GB] [--threads N] [--timeout 60s] [--max-rows 1000] [--no-mask] [--format compact|json]")
 	}
-	opts := mcp.Options{Version: version, MemoryLimit: *memory, Threads: *threads, Timeout: *timeout, MaxRows: *maxRows, NoMask: *noMask}
+	if *format != "compact" && *format != "json" {
+		return fail(exitError, "--format is compact or json, not %q", *format)
+	}
+	var ctxDoc *mcp.Context
+	if *contextPath != "" {
+		if ctxDoc, err = mcp.ReadContext(*contextPath); err != nil {
+			return fail(exitError, "--context: %v", err)
+		}
+	}
+	opts := mcp.Options{Version: version, MemoryLimit: *memory, Threads: *threads, Timeout: *timeout, MaxRows: *maxRows, NoMask: *noMask, Format: *format, SchemaHint: *schemaHint, Context: ctxDoc}
 	if *httpAddr == "" {
 		if _, err := config.LoadAll(); err != nil { // refuse to start on a broken sources.yaml
 			return fail(exitError, "%v", err)

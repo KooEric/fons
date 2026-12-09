@@ -1,0 +1,4 @@
+results*.jsonl
+*-transcripts/
+*.sqlite
+__pycache__/

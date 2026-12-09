@@ -12,10 +12,13 @@ If the tools are missing, say so and point to that; do not try to install it you
 
 ## Steps
 
-1. `list_sources` to see names and kinds. Remote kinds (`redshift`, `trino`, `presto`)
-   are marked `remote: true`.
-2. `list_tables` (with `schema` for a large Hive or Redshift catalog), then `describe` the
-   tables you need. Prefer this to guessing column names.
+Every call adds its reply to the context, so use few calls.
+
+1. `list_sources` to see names and kinds, unless you already know the source name. Remote
+   kinds (`redshift`, `trino`, `presto`, `snowflake`, `spark`) are marked remote.
+2. `list_tables` with `columns=true` shows every table and its columns in one call (pass
+   `schema` too for a large remote catalog). On Spark, list the tables, then `describe` the
+   ones you need, several comma-separated in one call. Prefer this to guessing column names.
 3. `peek` a few rows only when the shape of the values matters.
 4. `query` with one SELECT:
    - Local kinds and files: DuckDB SQL, tables named `<source>.<schema>.<table>`, file

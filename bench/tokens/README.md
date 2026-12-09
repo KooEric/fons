@@ -1,0 +1,130 @@
+# Token benchmark: direct database access vs fons
+
+Does an agent spend fewer tokens answering data questions through fons than by reading the
+database itself? This benchmark answers it with real Claude Code runs, not estimates.
+
+- **Data**: `make_data.py` builds a made-up online shop in one SQLite file (12 tables,
+  16k orders, 40k order items, 120k web events, wide text columns). Fixed seed.
+- **Questions**: `questions.json`, 10 analytics questions. Each has a gold SQL query, and a
+  run counts as correct only if its final `ANSWER:` line matches the gold result.
+- **Arms**: every run is a fresh `claude -p` in an empty folder with the same short system
+  prompt. Only the way to the data differs:
+  - `direct`: the Bash tool only, told the SQLite path (it uses the `sqlite3` CLI).
+  - `fons-before`: fons MCP tools only, a fons built from `main` (JSON results).
+  - `fons-after`: fons MCP tools only, this branch (compact results, `list_tables columns=true`).
+- **Measured** from Claude Code's own stream-json: input tokens (fresh + cache write +
+  cache read), output tokens, turns, tool-result size, cost, and correctness.
+
+```sh
+python3 make_data.py shop.sqlite
+python3 run.py --db shop.sqlite --fons-before ./fons-main --fons-after ./fons \
+  --arms direct,fons-before,fons-after --reps 3 --jobs 4 --out results.jsonl
+python3 report.py results.jsonl
+```
+
+Runs use the account `claude` is signed in to. Results and transcripts stay local
+(`results*.jsonl`, `*-transcripts/` are ignored by git).
+
+## Results (2026-12-09, Claude Code 2.1.340, Sonnet)
+
+All 150 runs answered correctly. Raw records: [runs/](runs/).
+
+Round 1 (`runs/2026-12-09-sonnet.jsonl`, 90 runs):
+
+| arm | median input | median output | median turns | median tool-result chars | cost |
+|---|---|---|---|---|---|
+| direct | 8,699 | 376 | 3 | 843 | $0.239 |
+| fons-before (main, JSON) | 10,897 | 526 | 6 | 2,323 | $0.338 |
+| fons-after (compact, `columns=true`) | 8,930 | 409 | 4 | 2,410 | $0.321 |
+
+Round 2 (`runs/2026-12-09-sonnet-r2.jsonl`, 60 runs) adds multi-table `describe` and server
+instructions that tell the agent to use few calls:
+
+| arm | median input | median output | median turns | median tool-result chars | cost |
+|---|---|---|---|---|---|
+| direct | 8,950 | 374 | 3 | 1,007 | $0.255 |
+| fons-after | 9,085 | 421 | 3 | 2,388 | $0.332 |
+
+What the transcripts show:
+
+- The direct agent nearly always made two Bash calls: `.schema` (all tables or only the ones
+  it needed) together with a check such as `select distinct status`, then the final SQL.
+- In round 2 every fons run started with `list_tables columns=true`; 6 of 10 then answered
+  with one query, 4 ran a second query to check. None used `describe`.
+- The remaining cost gap comes from fons's longer schema reply (every table with types),
+  which is written to the prompt cache. Input tokens are within 2%.
+- This is the friendliest case for direct access: a local file, a shell, and a 12-table
+  schema that `.schema` prints compactly. It says nothing yet about remote warehouses, large
+  catalogs, or runs where the agent may not see raw personal data.
+
+Round 3 (`runs/2026-12-09-sonnet-r3.jsonl`, fons arm only) shortens type names in
+`columns=true` replies: fons 8,690 median input, 3 turns, $0.296, 30/30 (direct in round 2:
+8,950, 3 turns, $0.255).
+
+Round 4 (`runs/2026-12-09-sonnet-r4.jsonl`, fons arm only) puts local sources' tables and
+columns into the MCP instructions at startup: fons 6,396 median input, 2 turns, $0.278,
+30/30. 17 runs answered with a single query, 13 with two; none listed tables. Against
+direct (round 2: 8,950, 3 turns, $0.255) that is 29% less input and one turn less; the
+remaining cost gap is the schema's cache write at session start.
+
+### Redshift stand-in
+
+`load_pg.py` loads the same data into Postgres under an `analytics` schema, with
+`svv_tables`/`svv_columns` views as in CI. fons reaches it as a `redshift://` source (the
+remote path); the direct arm uses `psql`.
+
+| run | arm | correct | median input | median output | median turns | cost |
+|---|---|---|---|---|---|---|
+| `redshift.jsonl` | psql | 29/30 | 14,954 | 510 | 5 | $0.338 |
+| `redshift.jsonl` | fons (no remote `columns=true` yet) | 30/30 | 13,220 | 536 | 5 | $0.312 |
+| `redshift-r2.jsonl` | fons (`columns=true` on remote) | 30/30 | 11,908 | 488 | 4 | $0.347 |
+| `redshift-r3.jsonl` | fons (short type names) | 30/30 | 11,798 | 512 | 4 | $0.337 |
+
+`psql` usually started with `\d orders` or `\dt`, missed the `analytics` schema, and
+found it through `\dt` or `information_schema`. fons runs started with
+`list_tables columns=true`, then one or two queries. The query latency of a real Redshift
+cluster is not modelled: both arms would pay it per call, and fons makes fewer calls.
+
+### Questions that need the company's definitions
+
+`questions_repo.json` asks 6 questions in business terms ("net revenue", "active customers")
+whose answers depend on the SQL models in `repo/`. The direct arm gets a copy of `repo/` as
+its working folder; `fons-arche` gets `repo-fons-context.json`, written by
+`arche.py repo --fons` (KooEric/arche#52); `fons-after` gets neither.
+Run: `--questions questions_repo.json --repo repo --arms direct,fons-after,fons-arche`.
+
+| arm | correct | median input | median output | median turns | cost |
+|---|---|---|---|---|---|
+| direct (Bash + sqlite3 + repo) | 18/18 | 14,704 | 527 | 4 | $0.225 |
+| fons-after (no context) | 0/18 | 10,556 | 813 | 4 | $0.295 |
+| fons-arche | 18/18 | 6,822 | 293 | 2 | $0.160 |
+
+The direct agent always made three Bash calls: `ls`/`grep -ril <keyword>` with `.tables` or
+`.schema`, then `cat` of the matched models (all four in 2 of 6 runs), then the SQL. The
+fons-arche agent wrote one query from the digest. With four small models the repository is
+cheap to read; a larger one would widen the gap.
+
+### Checking a change before it is merged (with Libra)
+
+`questions_verify.json` gives each run a git repository whose last commit changes one model
+in `repo/` (filter widened, date moved, margin formula, a no-op refactor, filter removed) and
+asks what the change does to the model's result: row counts, or the change in a total and
+the number of rows whose value changed. Gold values are computed in SQLite outside the
+agent's reach. The direct arm has Bash with `sqlite3` and `git`. The libra arm has Bash
+limited to `libra`, `git` and `cat`; `libra diff` (de-libra, KooEric/de-arsenal#130) runs the
+old and new model inside the fons source and returns aggregates only, with the changed line
+from arche runs of both commits (made once per question). Data: `make_duckdb.py` copies the
+SQLite file for libra.
+Run: `--questions questions_verify.json --repo repo --arms direct,libra --duckdb ... --arche ...`.
+
+| arm | correct | median input | median output | median turns | median seconds | cost of 15 |
+|---|---|---|---|---|---|---|
+| direct (Bash + sqlite3 + git) | 15/15 | 12,714 | 695 | 4 | 7.3 | $0.179 |
+| libra (fons source + arche) | 15/15 | 9,006 | 419 | 3 | 5.4 | $0.122 |
+
+Both arms got every answer right, so the difference is cost: 29% fewer input tokens, 40%
+fewer output tokens, 32% lower cost, about a quarter less time. The direct agent read the
+diff, then wrote its own before/after queries; the libra agent read the model and git log,
+then made one `libra diff` call and copied the numbers. The libra agent never had raw access
+to the database. The changes are small and the data is local; larger models or a remote
+warehouse were not measured here.

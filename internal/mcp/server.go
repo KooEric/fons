@@ -38,6 +38,17 @@ type Options struct {
 	Timeout     time.Duration
 	MaxRows     int  // hard cap on rows returned by one call
 	NoMask      bool // show sensitive columns (the person chose this with --no-mask)
+	// Format is how results reach the agent: "compact" (tab-separated text, fewer tokens)
+	// or "json" (the default here, for programs that parse the reply).
+	Format string
+	// SchemaHint puts the tables and columns of local sources into the instructions the
+	// client receives at startup (compact format only), so an agent can write its first
+	// query without a listing call.
+	SchemaHint bool
+	// Context is what a repository's code says about the data (arche's fons-context.json):
+	// added to the instructions, and the schema hint then lists the columns of the tables
+	// the code reads and only the names of the others.
+	Context *Context
 	// GlobalOnly serves only the global sources.yaml, never a project file in the
 	// folder the server was started in (the HTTP server sets it).
 	GlobalOnly bool
@@ -141,17 +152,18 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 				v = known
 			}
 		}
+		instructions := baseInstructions
+		if c := s.opt.Context; c != nil && c.Text != "" {
+			instructions += "\n\n" + c.Text
+		}
+		if hint := s.schemaHint(ctx, sess); hint != "" {
+			instructions += "\n\n" + hint
+		}
 		return map[string]any{
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "fons", "version": s.opt.Version},
-			"instructions": "fons gives read-only SQL access to the data sources the user registered. " +
-				"Start with list_sources, then list_tables or describe, then query. " +
-				"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
-				"and <source> for file sources. Redshift, Trino, Presto and Snowflake sources run the query themselves: " +
-				"pass source=<name> to query and write that engine's SQL with schema.table names " +
-				"(Hive tables are reached through a Trino or Presto source). " +
-				"Results are capped and sensitive columns are masked.",
+			"instructions":    instructions,
 		}, nil
 	case "ping":
 		return struct{}{}, nil
@@ -191,11 +203,12 @@ func tools() []map[string]any {
 			"description": "List the data sources the user registered with fons: name, kind (postgres, mysql, sqlite, duckdb, files, redshift, trino, presto, snowflake) and whether queries run remotely.",
 			"inputSchema": obj(map[string]any{}), "annotations": ro},
 		{"name": "list_tables", "title": "List tables",
-			"description": "List the tables of a database source, or the columns of a file source. For remote sources an optional schema narrows the list (Spark on Databricks: catalog.schema).",
-			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources.")}, "source"), "annotations": ro},
+			"description": "List the tables of a database source, or the columns of a file source. With columns=true each table also lists its columns and types, so one call replaces a describe per table. For remote sources an optional schema narrows the list (Spark on Databricks: catalog.schema).",
+			"inputSchema": obj(map[string]any{"source": str("Source name from list_sources."), "schema": str("Optional schema, for remote sources."),
+				"columns": map[string]any{"type": "boolean", "description": "Also list each table's columns and types (not for Spark). For a large remote catalog, pass schema too."}}, "source"), "annotations": ro},
 		{"name": "describe", "title": "Describe a table",
-			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files.",
-			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or sales for a file source.")}, "table"), "annotations": ro},
+			"description": "Columns and types of a table: <source>.<schema>.<table> for a database (Trino/Presto also <source>.<catalog>.<schema>.<table>), <source> for files. Several tables, comma-separated, in one call.",
+			"inputSchema": obj(map[string]any{"table": str("For example shop.public.orders, or shop.public.orders, shop.public.customers.")}, "table"), "annotations": ro},
 		{"name": "peek", "title": "Show sample rows",
 			"description": "A few rows of a table, with sensitive columns masked.",
 			"inputSchema": obj(map[string]any{"table": str("As in describe."), "rows": num("Rows to show, default 5, at most 50.")}, "table"), "annotations": ro},
@@ -210,6 +223,69 @@ func tools() []map[string]any {
 				"max_rows": num("Rows to return, default 200."),
 			}, "sql"), "annotations": ro},
 	}
+}
+
+const baseInstructions = "fons gives read-only SQL access to the data sources the user registered. " +
+	"Use few calls: skip list_sources when you already know the source name; " +
+	"list_tables with columns=true shows every table and its columns in one call; " +
+	"describe takes several comma-separated tables at once; then answer with one query that aggregates in SQL. " +
+	"Queries run in DuckDB SQL; name tables as <source>.<schema>.<table> for databases " +
+	"and <source> for file sources. Redshift, Trino, Presto and Snowflake sources run the query themselves: " +
+	"pass source=<name> to query and write that engine's SQL with schema.table names " +
+	"(Hive tables are reached through a Trino or Presto source). " +
+	"Results are capped and sensitive columns are masked."
+
+// schemaHintMax bounds the schema put into the instructions: past it the agent lists
+// tables itself, so a large catalog never bloats every request.
+const schemaHintMax = 6000
+
+// schemaHintTime is the most the schema hint may add to the client's startup.
+const schemaHintTime = 5 * time.Second
+
+// schemaHint lists every local source's tables with their columns, through the same
+// list_tables call an agent would make (policy, masking and the audit record included).
+// Remote sources are left out: reaching a warehouse at startup would slow every session.
+func (s *Server) schemaHint(ctx context.Context, sess *clientSession) string {
+	if !s.opt.SchemaHint || s.opt.Format != "compact" {
+		return ""
+	}
+	load := config.LoadAll
+	if s.opt.GlobalOnly {
+		load = config.LoadGlobal
+	}
+	every, err := load()
+	if err != nil {
+		return ""
+	}
+	// An unreachable database must not hold up the client's connection.
+	ctx, cancel := context.WithTimeout(ctx, schemaHintTime)
+	defer cancel()
+	var b strings.Builder
+	for _, e := range sess.id.Filter(every) {
+		if ctx.Err() != nil {
+			return ""
+		}
+		if config.IsRemote(e.Kind) {
+			continue
+		}
+		res := s.call(ctx, sess, "list_tables", map[string]any{"source": e.Name, "columns": true})
+		if isErr, _ := res["isError"].(bool); isErr {
+			continue
+		}
+		text, _ := res["content"].([]map[string]any)[0]["text"].(string)
+		if c := s.opt.Context; c != nil && len(c.Tables) > 0 {
+			text = c.narrow(e.Name, text)
+		}
+		fmt.Fprintf(&b, "Source %s (%s):\n%s\n", e.Name, e.Kind, text)
+		if b.Len() > schemaHintMax {
+			return ""
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "Tables and columns of the local sources, read when this session started " +
+		"(no need to list them again; name tables <source>.<schema>.<table>):\n" + strings.TrimSpace(b.String())
 }
 
 // call runs one tool and always returns a CallToolResult; failures set isError.
@@ -254,9 +330,9 @@ func (s *Server) call(ctx context.Context, sess *clientSession, name string, arg
 	case "list_sources":
 		v, err = listSources(all)
 	case "list_tables":
-		v, err = s.listTables(ctx, all, argString(args, "source"), argString(args, "schema"))
+		v, err = s.listTables(ctx, all, argString(args, "source"), argString(args, "schema"), argBool(args, "columns"))
 	case "describe":
-		v, err = s.describe(ctx, all, argString(args, "table"))
+		v, err = s.describeAll(ctx, all, argString(args, "table"))
 	case "peek":
 		n := clamp(argInt(args, "rows", 5), 1, 50)
 		v, err = s.peek(ctx, all, argString(args, "table"), n)
@@ -268,6 +344,9 @@ func (s *Server) call(ctx context.Context, sess *clientSession, name string, arg
 	}
 	if err != nil {
 		return failure(err, every)
+	}
+	if s.opt.Format == "compact" {
+		return map[string]any{"content": []map[string]any{{"type": "text", "text": compact(name, v)}}}
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -290,15 +369,17 @@ func failure(err error, all []config.Entry) map[string]any {
 	return map[string]any{"content": []map[string]any{{"type": "text", "text": msg}}, "isError": true}
 }
 
+// sourceInfo is one entry of list_sources.
+type sourceInfo struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Remote bool   `json:"remote,omitempty"`
+}
+
 func listSources(all []config.Entry) (any, error) {
-	type src struct {
-		Name   string `json:"name"`
-		Kind   string `json:"kind"`
-		Remote bool   `json:"remote,omitempty"`
-	}
-	out := make([]src, 0, len(all))
+	out := make([]sourceInfo, 0, len(all))
 	for _, e := range all {
-		out = append(out, src{e.Name, e.Kind, config.IsRemote(e.Kind)})
+		out = append(out, sourceInfo{e.Name, e.Kind, config.IsRemote(e.Kind)})
 	}
 	return map[string]any{"sources": out}, nil
 }
@@ -392,12 +473,15 @@ func (s *Server) remoteRows(ctx context.Context, src config.Entry, q string, use
 	return s.collect(rows, max, src)
 }
 
-func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schema string) (any, error) {
+func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schema string, columns bool) (any, error) {
 	src, err := find(all, name)
 	if err != nil {
 		return nil, err
 	}
 	if config.IsRemote(src.Kind) {
+		if columns {
+			return s.remoteColumns(ctx, src, schema)
+		}
 		c, err := remote.Open(src)
 		if err != nil {
 			return nil, err
@@ -432,6 +516,13 @@ func (s *Server) listTables(ctx context.Context, all []config.Entry, name, schem
 	defer e.Close()
 	q := fmt.Sprintf(`SELECT schema_name || '.' || table_name AS "table", estimated_size AS rows_estimate
 FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name))
+	if columns {
+		q = fmt.Sprintf(`SELECT t.schema_name || '.' || t.table_name AS "table", t.estimated_size AS rows_estimate,
+  string_agg(c.column_name || ' ' || replace(replace(lower(c.data_type), 'integer', 'int'), 'boolean', 'bool'), ', ' ORDER BY c.column_index) AS columns
+FROM duckdb_tables() t JOIN duckdb_columns() c
+  ON c.database_name = t.database_name AND c.schema_name = t.schema_name AND c.table_name = t.table_name
+WHERE t.database_name = %s GROUP BY ALL ORDER BY 1`, engine.Quote(src.Name))
+	}
 	if src.Kind == config.KindFiles {
 		q = fmt.Sprintf("SELECT column_name, column_type FROM (DESCRIBE %s)", engine.Ident(src.Name))
 	}
@@ -440,6 +531,68 @@ FROM duckdb_tables() WHERE database_name = %s ORDER BY 1`, engine.Quote(src.Name
 		return m, err
 	}
 	return hideDenied(m, src, "", ""), nil
+}
+
+// remoteColumns lists every table of a remote source (or of one schema) with its columns,
+// grouped from one catalog query, so an agent needs no describe per table.
+func (s *Server) remoteColumns(ctx context.Context, src config.Entry, schema string) (any, error) {
+	c, err := remote.Open(src)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	catalog := c.Catalog
+	if cat, sch, ok := strings.Cut(schema, "."); ok && src.Kind != config.KindRedshift {
+		catalog, schema = cat, sch
+	}
+	q, err := c.AllColumnsSQL(catalog, schema)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.Run(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	const most = 20000
+	m, err := s.collect(rows, most)
+	if err != nil {
+		return nil, err
+	}
+	data, _ := m["rows"].([][]any)
+	var out [][]any
+	for _, r := range data {
+		if len(r) < 3 {
+			continue
+		}
+		t, col := fmt.Sprint(r[0]), fmt.Sprint(r[1])+" "+shortType(fmt.Sprint(r[2]))
+		if n := len(out); n > 0 && out[n-1][0] == t {
+			out[n-1][1] = out[n-1][1].(string) + ", " + col
+			continue
+		}
+		out = append(out, []any{t, col})
+	}
+	res := map[string]any{"columns": []string{"table", "columns"}, "rows": out, "row_count": len(out), "truncated": m["truncated"]}
+	if catalog == c.Catalog && src.Kind != config.KindRedshift && schema == "" {
+		schema = c.Schema
+	}
+	return hideDenied(res, src, catalog, schema), nil
+}
+
+// shortType spells the long SQL type names of catalogs (Redshift's "character varying",
+// "timestamp without time zone") the short way, which says the same in fewer tokens.
+func shortType(t string) string {
+	l := strings.ToLower(t)
+	for _, r := range [][2]string{
+		{"character varying", "varchar"}, {"timestamp without time zone", "timestamp"},
+		{"timestamp with time zone", "timestamptz"}, {"time without time zone", "time"},
+		{"double precision", "double"}, {"integer", "int"}, {"boolean", "bool"}, {"character", "char"},
+	} {
+		if strings.HasPrefix(l, r[0]) {
+			return r[1] + l[len(r[0]):]
+		}
+	}
+	return l
 }
 
 // hideDenied drops the tables a source's policy does not allow from a listing whose
@@ -509,6 +662,40 @@ func remoteTable(all []config.Entry, table string) (config.Entry, *remote.Conn, 
 		return src, nil, remote.Table{}, true, err
 	}
 	return src, c, t, true, nil
+}
+
+// describeAll describes one table, or several comma-separated ones as one listing of
+// table and columns, so an agent learns the tables a question needs in a single call.
+func (s *Server) describeAll(ctx context.Context, all []config.Entry, tables string) (any, error) {
+	var names []string
+	for _, t := range strings.Split(tables, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			names = append(names, t)
+		}
+	}
+	if len(names) <= 1 {
+		return s.describe(ctx, all, tables)
+	}
+	if len(names) > 50 {
+		return nil, errors.New("describe takes at most 50 tables at once")
+	}
+	rows := make([][]any, 0, len(names))
+	for _, t := range names {
+		v, err := s.describe(ctx, all, t)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t, err)
+		}
+		m, _ := v.(map[string]any)
+		data, _ := m["rows"].([][]any)
+		cols := make([]string, 0, len(data))
+		for _, r := range data {
+			if len(r) >= 2 {
+				cols = append(cols, fmt.Sprint(r[0])+" "+shortType(fmt.Sprint(r[1])))
+			}
+		}
+		rows = append(rows, []any{t, strings.Join(cols, ", ")})
+	}
+	return map[string]any{"columns": []string{"table", "columns"}, "rows": rows, "row_count": len(rows), "truncated": false}, nil
 }
 
 func (s *Server) describe(ctx context.Context, all []config.Entry, table string) (any, error) {
@@ -582,6 +769,11 @@ func argString(args map[string]any, k string) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+func argBool(args map[string]any, k string) bool {
+	v, _ := args[k].(bool)
+	return v
 }
 
 func argInt(args map[string]any, k string, d int) int {

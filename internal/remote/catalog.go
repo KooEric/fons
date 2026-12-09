@@ -128,6 +128,49 @@ WHERE table_schema <> 'information_schema'`, ident(catalog))
 	return q + " ORDER BY 1", nil
 }
 
+// AllColumnsSQL lists every column of every table (in a schema, when given) as
+// "table" (schema.table), column_name, data_type, in table and column order, so one call
+// can show an agent a whole schema. Spark has no such view: describe its tables one by one.
+func (c *Conn) AllColumnsSQL(catalog, schema string) (string, error) {
+	if catalog == "" {
+		catalog = c.Catalog
+	}
+	if schema == "" && c.Kind != config.KindRedshift {
+		schema = c.Schema
+	}
+	var from, where string
+	switch c.Kind {
+	case config.KindSpark:
+		return "", fmt.Errorf("%s is a spark source: list its tables, then describe the ones you need (several at once)", c.Name)
+	case config.KindRedshift:
+		from = "svv_columns"
+		where = "table_schema NOT IN ('pg_catalog', 'information_schema', 'pg_internal', 'pg_automv')"
+		if schema != "" {
+			where += " AND table_schema = " + quote(schema)
+		}
+	case config.KindSnowflake:
+		if catalog == "" {
+			return "", fmt.Errorf("%s has no database in its URL: add one, for example snowflake://me@account/analytics", c.Name)
+		}
+		from = sfIdent(catalog) + ".information_schema.columns"
+		where = "table_schema <> 'INFORMATION_SCHEMA'"
+		if schema != "" {
+			where += " AND table_schema = UPPER(" + quote(schema) + ")"
+		}
+	default:
+		if catalog == "" {
+			return "", fmt.Errorf("%s has no catalog in its URL: add one, for example %s://me@host/hive", c.Name, c.Kind)
+		}
+		from = ident(catalog) + ".information_schema.columns"
+		where = "table_schema <> 'information_schema'"
+		if schema != "" {
+			where += " AND table_schema = " + quote(schema)
+		}
+	}
+	return fmt.Sprintf(`SELECT table_schema || '.' || table_name AS "table", column_name, data_type
+FROM %s WHERE %s ORDER BY table_schema, table_name, ordinal_position`, from, where), nil
+}
+
 // ColumnsSQL lists a table's columns in order.
 func (c *Conn) ColumnsSQL(t Table) string {
 	if c.Kind == config.KindSpark {

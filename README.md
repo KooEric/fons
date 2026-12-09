@@ -163,6 +163,45 @@ Streamable HTTP transport. Put Cloudflare Tunnel and Access in front (or any OAu
 and `server.yaml` gives each signed-in person only the sources they may use; every call is
 recorded with their name. Guide: [docs/remote-mcp.md](docs/remote-mcp.md).
 
+### Token use
+
+An agent answers data questions with fewer tokens and fewer turns through fons than by
+reading the database itself. We gave Claude Code (Sonnet) 10 analytics questions, 3 runs
+each, with either only a shell or only fons ([bench/tokens](bench/tokens)):
+
+| | correct | median input tokens | median turns | cost of 30 runs |
+|---|---|---|---|---|
+| Redshift (Postgres stand-in), `psql` | 29/30 | 14,954 | 5 | $0.338 |
+| Redshift (Postgres stand-in), fons | 30/30 | 11,798 | 4 | $0.337 |
+| local SQLite file, `sqlite3` | 30/30 | 8,950 | 3 | $0.255 |
+| local SQLite file, fons | 30/30 | 6,396 | 2 | $0.278 |
+
+For a local source, fons puts the tables and columns into its instructions when the session
+starts, so the agent usually answers with one query: 29% fewer input tokens than with
+`sqlite3`. On the warehouse, `psql` first looked for the tables in the wrong schema, while
+fons's `list_tables columns=true` shows every table and its columns in one call: 21% fewer
+input tokens. Cost per question is the same on the warehouse and about 9% higher on the
+local file, because the schema in fons's instructions is written to the prompt cache at the
+start of each session (a cache write costs more than the cache reads it saves in a
+two-turn session). The agent also gets fons's read-only lock, masking, source policy and
+audit record.
+
+**With arche, on questions that need the company's definitions** ("net revenue", "active
+customers", "revenue" meaning delivered orders only), the gap widens. The shell agent got a
+copy of the analytics code (four SQL models) to read; fons got arche's summary of the same
+code through `fons mcp --context` ([bench/tokens](bench/tokens), 6 questions, 3 runs each):
+
+| | correct | median input tokens | median turns | cost of 18 runs |
+|---|---|---|---|---|
+| Bash + `sqlite3` + the code | 18/18 | 14,704 | 4 | $0.225 |
+| fons without context | 0/18 | 10,556 | 4 | $0.295 |
+| fons + arche context | 18/18 | 6,822 | 2 | $0.160 |
+
+With the context the agent answered with one query, using 54% fewer input tokens and costing
+29% less than the shell agent, which had to grep and read the models first. Without it,
+fons alone got every answer wrong, because nothing told it the definitions. The sample code
+is four small files; a larger repository costs the shell agent more to read.
+
 ### Policy and audit record
 
 Give a source a `policy` in `sources.yaml` and fons enforces it for the CLI and for agents:
