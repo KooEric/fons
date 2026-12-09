@@ -42,6 +42,11 @@ and then locks it:
   client, so the agent can write its first query without a listing call. It goes through the
   same policy and audit record as `list_tables`, is left out past 6,000 characters or 5
   seconds, and `--schema-hint=false` (or `FONS_MCP_SCHEMA_HINT=0`) turns it off.
+- **The repository's definitions.** `fons mcp --context fons-context.json` (or
+  `FONS_MCP_CONTEXT`) adds what a repository's SQL says about the data, as found by
+  [arche](https://github.com/KooEric/arche) (`arche.py REPO --fons` writes the file): which
+  tables the code reads, how it joins them, which rows it keeps and how it computes columns.
+  The schema at startup then lists the columns of those tables and only the names of the rest.
 - **No secrets in replies.** Values of the `${VAR}` references in `sources.yaml` are removed
   from every error message.
 - **The source's policy.** A `policy` in `sources.yaml` limits which tables may be read, masks

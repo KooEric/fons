@@ -45,6 +45,10 @@ type Options struct {
 	// client receives at startup (compact format only), so an agent can write its first
 	// query without a listing call.
 	SchemaHint bool
+	// Context is what a repository's code says about the data (arche's fons-context.json):
+	// added to the instructions, and the schema hint then lists the columns of the tables
+	// the code reads and only the names of the others.
+	Context *Context
 	// GlobalOnly serves only the global sources.yaml, never a project file in the
 	// folder the server was started in (the HTTP server sets it).
 	GlobalOnly bool
@@ -149,6 +153,9 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 			}
 		}
 		instructions := baseInstructions
+		if c := s.opt.Context; c != nil && c.Text != "" {
+			instructions += "\n\n" + c.Text
+		}
 		if hint := s.schemaHint(ctx, sess); hint != "" {
 			instructions += "\n\n" + hint
 		}
@@ -266,6 +273,9 @@ func (s *Server) schemaHint(ctx context.Context, sess *clientSession) string {
 			continue
 		}
 		text, _ := res["content"].([]map[string]any)[0]["text"].(string)
+		if c := s.opt.Context; c != nil && len(c.Tables) > 0 {
+			text = c.narrow(e.Name, text)
+		}
 		fmt.Fprintf(&b, "Source %s (%s):\n%s\n", e.Name, e.Kind, text)
 		if b.Len() > schemaHintMax {
 			return ""

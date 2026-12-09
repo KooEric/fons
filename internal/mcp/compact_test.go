@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -77,5 +79,33 @@ func TestSchemaHintInInstructions(t *testing.T) {
 	}
 	if got := instructions(Options{Format: "compact"}); strings.Contains(got, "Source wh") {
 		t.Errorf("hint without SchemaHint: %s", got)
+	}
+}
+
+func TestContextNarrowsHint(t *testing.T) {
+	policySetup(t)
+	path := filepath.Join(t.TempDir(), "fons-context.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"repo":"r","commit":"c","tables":["wh.main.users"],"text":"analytics.x reads wh.main.users\n  keeps: note = 'vip'"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := ReadContext(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := session(t, New(Options{Format: "compact", SchemaHint: true, Context: c}),
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"t","version":"1"}}}`)
+	got := r[1]["result"].(map[string]any)["instructions"].(string)
+	if !strings.Contains(got, "keeps: note = 'vip'") || !strings.Contains(got, "main.users\t3\tid int") {
+		t.Errorf("context instructions: %s", got)
+	}
+	if err := os.WriteFile(path, []byte(`{"version":2}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadContext(path); err == nil {
+		t.Error("an unknown context version must be refused")
+	}
+	listing := "table\trows_estimate\tcolumns\nmain.a\t1\tid int\nmain.b\t2\tid int\n(2 rows)"
+	if got := (&Context{Tables: []string{"src.main.a"}}).narrow("src", listing); got != "table\trows_estimate\tcolumns\nmain.a\t1\tid int\nOther tables (describe them if needed): main.b" {
+		t.Errorf("narrow: %q", got)
 	}
 }

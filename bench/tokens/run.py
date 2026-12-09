@@ -9,7 +9,7 @@ answer come from Claude Code's own stream-json output.
   python3 run.py --db shop.sqlite --fons-before ./fons-main --fons-after ./fons-branch \
       --arms direct,fons-before,fons-after --reps 3 --jobs 4 --out results.jsonl
 """
-import argparse, concurrent.futures as cf, json, os, re, sqlite3, subprocess, sys, tempfile, time
+import argparse, shutil, concurrent.futures as cf, json, os, re, sqlite3, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -50,15 +50,24 @@ def score(answer, expected, tol):
     return True
 
 
+REPO_NOTE = ("The company's analytics code, SQL models that define its metrics, is in the current folder. "
+             "Answer with the company's definitions.")
+FONS_REPO_NOTE = "Answer with the company's definitions."
+
+
 def arm_setup(arm, args, work):
     """Returns (claude args, env) for one arm."""
+    if arm in ("psql", "direct") and args.repo:
+        shutil.copytree(args.repo, work, dirs_exist_ok=True)  # the agent may read the code
+    note = (" " + REPO_NOTE) if args.repo else ""
     if arm == "psql":
-        sp = BASE + " " + HOW["psql"]
+        sp = BASE + " " + HOW["psql"] + note
         return ["--tools", "Bash", "--allowedTools", "Bash", "--system-prompt", sp], dict(args.pg_env)
     if arm == "direct":
-        sp = BASE + " " + HOW["direct"].format(db=os.path.abspath(args.db))
+        sp = BASE + " " + HOW["direct"].format(db=os.path.abspath(args.db)) + note
         return ["--tools", "Bash", "--allowedTools", "Bash", "--system-prompt", sp], {}
-    binary = {"fons-before": args.fons_before, "fons-after": args.fons_after, "fons-json": args.fons_after}[arm]
+    binary = {"fons-before": args.fons_before, "fons-after": args.fons_after, "fons-json": args.fons_after,
+              "fons-arche": args.fons_after}[arm]
     home = os.path.join(work, "fons-home")
     os.makedirs(home, exist_ok=True)
     env = {"FONS_HOME": home, "XDG_STATE_HOME": os.path.join(work, "state")}
@@ -70,9 +79,11 @@ def arm_setup(arm, args, work):
     subprocess.run([binary, "add", "shop", target], env={**os.environ, **env},
                    check=True, capture_output=True)
     mcp_args = ["mcp"] + (["--format", "json"] if arm == "fons-json" else [])
+    if arm == "fons-arche":
+        mcp_args += ["--context", os.path.abspath(args.context)]
     cfg = os.path.join(work, "mcp.json")
     json.dump({"mcpServers": {"fons": {"command": os.path.abspath(binary), "args": mcp_args, "env": env}}}, open(cfg, "w"))
-    sp = BASE + " " + HOW["fons"]
+    sp = BASE + " " + HOW["fons"] + ((" " + FONS_REPO_NOTE) if args.repo else "")
     return ["--tools", "", "--allowedTools", "mcp__fons", "--mcp-config", cfg, "--system-prompt", sp], {}
 
 
@@ -141,6 +152,10 @@ def main():
     ap.add_argument("--max-turns", type=int, default=25)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--out", default="results.jsonl")
+    ap.add_argument("--questions", default=os.path.join(HERE, "questions.json"))
+    ap.add_argument("--repo", default="", help="analytics code the direct arms may read (cwd); see repo/")
+    ap.add_argument("--context", default=os.path.join(HERE, "repo-fons-context.json"),
+                    help="arche's fons-context.json for the fons-arche arm")
     ap.add_argument("--pg", default="", help="user:password@host/db of a Postgres copy of --db (from load_pg.py), "
                     "used as a Redshift stand-in: fons reads it as a redshift:// source; "
                     "adds the psql arm and points fons arms at it")
@@ -154,7 +169,7 @@ def main():
         args.pg_env = {"PGHOST": host, "PGPORT": port or "5432", "PGUSER": user, "PGPASSWORD": pw, "PGDATABASE": dbname}
     args.transcripts = os.path.splitext(args.out)[0] + "-transcripts"
     os.makedirs(args.transcripts, exist_ok=True)
-    qs = json.load(open(os.path.join(HERE, "questions.json")))
+    qs = json.load(open(args.questions))
     if args.only:
         qs = [q for q in qs if q["id"] in args.only.split(",")]
     for q in qs:
