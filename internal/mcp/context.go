@@ -18,10 +18,31 @@ type Context struct {
 	Commit  string   `json:"commit"`
 	Tables  []string `json:"tables"` // <source>.<schema>.<table>
 	Text    string   `json:"text"`
+	// Blocks holds each table's definition on its own (arche 1.8 and later). When a
+	// repository has too many to fit in Text, Text only names them and the agent fetches
+	// the ones a question needs with the definitions tool.
+	Blocks []Block `json:"blocks,omitempty"`
 }
+
+// Block is one table the repository's SQL builds, with its definition.
+type Block struct {
+	Name  string   `json:"name"`
+	Reads []string `json:"reads"`
+	Text  string   `json:"text"`
+}
+
+// contextFileMax bounds the whole file, blocks included.
+const contextFileMax = 4 << 20
 
 // ReadContext reads and checks a fons-context.json.
 func ReadContext(path string) (*Context, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > contextFileMax {
+		return nil, fmt.Errorf("%s: %d bytes, more than %d", path, info.Size(), contextFileMax)
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

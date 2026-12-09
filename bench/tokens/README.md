@@ -22,6 +22,30 @@ python3 run.py --db shop.sqlite --fons-before ./fons-main --fons-after ./fons \
 python3 report.py results.jsonl
 ```
 
+Many models (`make_scale_repo.py`, `questions_scale.json`): the 4 models of `repo/`, one more
+whose meaning is only in a `HAVING` and a comment (`repeat_buyers`), and filler models that use
+the same words, up to N files. 7 questions, 2 runs each, Sonnet, 2026-12-09:
+
+| models | arm | correct | median input tokens | median turns | cost (14 runs) |
+|---|---|---|---|---|---|
+| 6 | fons + arche | 14/14 | 7,705 | 2 | $0.148 |
+| 40 | fons + arche | 14/14 | 12,535 | 3 | $0.159 |
+| 200 | fons + arche, arche 1.7 / fons 0.3 (context cut at 4,000 chars) | 7/14 | 12,152 | 4 | $0.218 |
+| 200 | fons + arche, `definitions` tool | 14/14 | 13,333 | 3 | $0.203 |
+| 200 | shell + code (`grep`, `cat`, `sqlite3`) | 14/14 | 17,564 | 4 | $0.226 |
+
+At 200 models the old context named 20 tables and left 180 out, `repeat_buyers` among them,
+and it had no `HAVING`; the agent guessed the rest. With `definitions` the instructions name
+the tables and the agent fetches the one or two it needs (one extra call).
+
+```sh
+python3 make_scale_repo.py /tmp/scale-200 200
+python3 ../arche/skills/arche/scripts/arche.py /tmp/scale-200 --out /tmp/scale-out --fons
+python3 run.py --db shop.sqlite --questions questions_scale.json --repo /tmp/scale-200 \
+  --arms direct,fons-arche --fons-after ./fons --context /tmp/scale-out/fons-context.json \
+  --reps 2 --out runs/scale-200.jsonl
+```
+
 On your own data (keep the database, questions and transcripts out of git):
 
 ```sh

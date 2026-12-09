@@ -168,7 +168,7 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 	case "ping":
 		return struct{}{}, nil
 	case "tools/list":
-		return map[string]any{"tools": tools()}, nil
+		return map[string]any{"tools": s.tools()}, nil
 	case "tools/call":
 		var p struct {
 			Name      string         `json:"name"`
@@ -183,6 +183,21 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 		return nil, nil
 	}
 	return nil, &rpcError{-32601, "method not found: " + req.Method}
+}
+
+func (s *Server) tools() []map[string]any {
+	list := tools()
+	if c := s.opt.Context; c != nil && len(c.Blocks) > 0 {
+		list = append(list, map[string]any{"name": "definitions", "title": "Company definitions from the code",
+			"description": "How the repository's SQL defines a table or business term: the rows it keeps (WHERE, HAVING), " +
+				"its joins, how each column is computed, and the SQL's comments. Pass search with words from the " +
+				"question (for example: net revenue, repeat buyers) or names with table names. It reads no data.",
+			"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+				"search": map[string]any{"type": "string", "description": "Words from the question."},
+				"names":  map[string]any{"type": "string", "description": "Table names, comma-separated."}}},
+			"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}})
+	}
+	return list
 }
 
 func tools() []map[string]any {
@@ -290,6 +305,14 @@ func (s *Server) schemaHint(ctx context.Context, sess *clientSession) string {
 
 // call runs one tool and always returns a CallToolResult; failures set isError.
 func (s *Server) call(ctx context.Context, sess *clientSession, name string, args map[string]any) map[string]any {
+	if name == "definitions" && s.opt.Context != nil {
+		// Reads only the repository's SQL definitions loaded at startup, never a source.
+		text, err := s.opt.Context.definitions(argString(args, "names"), argString(args, "search"))
+		if err != nil {
+			return failure(err, nil)
+		}
+		return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, s.opt.Timeout)
