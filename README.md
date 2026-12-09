@@ -202,6 +202,24 @@ With the context the agent answered with one query, using 54% fewer input tokens
 fons alone got every answer wrong, because nothing told it the definitions. The sample code
 is four small files; a larger repository costs the shell agent more to read.
 
+**With Libra, checking a change before it is merged.** [Libra](https://github.com/KooEric/de-arsenal/tree/main/packages/libra)
+(de-arsenal) runs the old and new version of a SQL model inside a fons source and returns
+only counts and totals; with arche runs of both commits it names the line that likely
+caused each difference, such as a filter whose condition changed. Each run got a repository
+whose last commit changes one model and was asked what the change does to the result
+(5 changes, one a refactor that changes nothing, 3 runs each):
+
+| | correct | median input tokens | median turns | cost of 15 runs |
+|---|---|---|---|---|
+| Bash + `sqlite3` + `git` | 15/15 | 12,714 | 4 | $0.179 |
+| `libra diff` on a fons source + arche | 15/15 | 9,006 | 3 | $0.122 |
+
+Both got every answer right. The shell agent read the diff and wrote its own before and
+after queries; the Libra agent made one `libra diff` call, using 29% fewer input tokens and
+costing 32% less, and its shell could run only `libra`, `git` and `cat`, so it never touched
+the database directly. The changes were small and the data local; larger models and remote
+warehouses were not measured.
+
 ### Policy and audit record
 
 Give a source a `policy` in `sources.yaml` and fons enforces it for the CLI and for agents:
