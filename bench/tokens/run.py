@@ -18,6 +18,9 @@ BASE = ("You are a data analyst answering a question about a company's data. Wor
 HOW = {
     "direct": "The data is in a SQLite database file at {db}. Query it with the sqlite3 command-line tool through Bash.",
     "fons": "The data is available through the fons tools (source name: shop).",
+    "psql": "The data is in a Redshift-compatible PostgreSQL warehouse. Query it with the psql command-line tool "
+            "through Bash; the connection settings are already in the environment (PGHOST, PGPORT, PGUSER, "
+            "PGDATABASE, PGPASSWORD), so plain `psql` connects.",
 }
 
 
@@ -49,6 +52,9 @@ def score(answer, expected, tol):
 
 def arm_setup(arm, args, work):
     """Returns (claude args, env) for one arm."""
+    if arm == "psql":
+        sp = BASE + " " + HOW["psql"]
+        return ["--tools", "Bash", "--allowedTools", "Bash", "--system-prompt", sp], dict(args.pg_env)
     if arm == "direct":
         sp = BASE + " " + HOW["direct"].format(db=os.path.abspath(args.db))
         return ["--tools", "Bash", "--allowedTools", "Bash", "--system-prompt", sp], {}
@@ -56,7 +62,12 @@ def arm_setup(arm, args, work):
     home = os.path.join(work, "fons-home")
     os.makedirs(home, exist_ok=True)
     env = {"FONS_HOME": home, "XDG_STATE_HOME": os.path.join(work, "state")}
-    subprocess.run([binary, "add", "shop", os.path.abspath(args.db)], env={**os.environ, **env},
+    if args.pg:
+        env["PGPASSWORD"] = args.pg_env["PGPASSWORD"]
+        target = f"redshift://{args.pg_env['PGUSER']}:${{PGPASSWORD}}@{args.pg_env['PGHOST']}:{args.pg_env['PGPORT']}/{args.pg_env['PGDATABASE']}?sslmode=disable"
+    else:
+        target = os.path.abspath(args.db)
+    subprocess.run([binary, "add", "shop", target], env={**os.environ, **env},
                    check=True, capture_output=True)
     mcp_args = ["mcp"] + (["--format", "json"] if arm == "fons-json" else [])
     cfg = os.path.join(work, "mcp.json")
@@ -108,6 +119,7 @@ def run_one(arm, q, rep, args):
         "input_tokens": u.get("input_tokens", 0), "cache_creation_input_tokens": u.get("cache_creation_input_tokens", 0),
         "cache_read_input_tokens": u.get("cache_read_input_tokens", 0), "output_tokens": u.get("output_tokens", 0),
         "cost_usd": final.get("total_cost_usd"), "seconds": round(time.time() - t0, 1),
+        "api_seconds": round((final.get("duration_api_ms") or 0) / 1000, 1),
         "error": None if final else (p.stderr[-500:] or "no result"),
     }
     rec["total_input_tokens"] = rec["input_tokens"] + rec["cache_creation_input_tokens"] + rec["cache_read_input_tokens"]
@@ -129,7 +141,17 @@ def main():
     ap.add_argument("--max-turns", type=int, default=25)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--out", default="results.jsonl")
+    ap.add_argument("--pg", default="", help="user:password@host/db of a Postgres copy of --db (from load_pg.py), "
+                    "used as a Redshift stand-in: fons reads it as a redshift:// source; "
+                    "adds the psql arm and points fons arms at it")
     args = ap.parse_args()
+    args.pg_env = {}
+    if args.pg:
+        cred, hostdb = args.pg.rsplit("@", 1)
+        user, pw = cred.split(":", 1)
+        hostport, dbname = hostdb.split("/", 1)
+        host, _, port = hostport.partition(":")
+        args.pg_env = {"PGHOST": host, "PGPORT": port or "5432", "PGUSER": user, "PGPASSWORD": pw, "PGDATABASE": dbname}
     args.transcripts = os.path.splitext(args.out)[0] + "-transcripts"
     os.makedirs(args.transcripts, exist_ok=True)
     qs = json.load(open(os.path.join(HERE, "questions.json")))

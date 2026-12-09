@@ -11,12 +11,13 @@ for r in recs:
 def med(xs):
     return st.median(xs) if xs else 0
 
-print("| arm | runs | correct | median input tokens | median output tokens | median turns | median tool-result chars | total cost (USD) |")
-print("|---|---|---|---|---|---|---|---|")
+print("| arm | runs | correct | median input tokens | median output tokens | median turns | median tool-result chars | median seconds | median model seconds | median other seconds | total cost (USD) |")
+print("|---|---|---|---|---|---|---|---|---|---|---|")
 for arm, rs in by.items():
     print(f"| {arm} | {len(rs)} | {sum(r['ok'] for r in rs)}/{len(rs)} | {med([r['total_input_tokens'] for r in rs]):,.0f} | "
           f"{med([r['output_tokens'] for r in rs]):,.0f} | {med([r['turns'] or 0 for r in rs]):.0f} | "
-          f"{med([r['tool_result_chars'] for r in rs]):,.0f} | {sum(r['cost_usd'] or 0 for r in rs):.3f} |")
+          f"{med([r['tool_result_chars'] for r in rs]):,.0f} | {med([r['seconds'] for r in rs]):.1f} | "
+          f"{med([r.get('api_seconds', 0) for r in rs]):.1f} | {med([r['seconds'] - r.get('api_seconds', 0) for r in rs]):.1f} | {sum(r['cost_usd'] or 0 for r in rs):.3f} |")
 print()
 arms = list(by)
 print("Per question (mean total input tokens / mean output tokens / correct):\n")
