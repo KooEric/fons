@@ -73,6 +73,12 @@ def run_one(arm, q, rep, args):
            "--max-turns", str(args.max_turns)] + extra
     t0 = time.time()
     base = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}  # allow running from inside Claude Code
+    if os.environ.get("BENCH_ANTHROPIC_KEY"):
+        # Cloud sessions may not pass ANTHROPIC_API_KEY through; use a differently named var and
+        # talk to the public API directly instead of the host's managed provider.
+        base = {k: v for k, v in base.items()
+                if k not in ("ANTHROPIC_BASE_URL", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST")}
+        base["ANTHROPIC_API_KEY"] = os.environ["BENCH_ANTHROPIC_KEY"]
     p = subprocess.run(cmd, cwd=work, capture_output=True, text=True, env={**base, **env}, timeout=args.timeout)
     events = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
     final = next((e for e in reversed(events) if e.get("type") == "result"), {})
