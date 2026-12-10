@@ -1,6 +1,6 @@
 {
   "name": "fons",
-  "description": "Lets Claude look at and query your files and databases read-only through fons: CSV and Parquet, Postgres, MySQL, SQLite, DuckDB, Redshift, Trino (Hive), Presto, Snowflake and Spark. Needs the fons program, which the skill helps you set up.",
+  "description": "Lets Claude look at and query your files and databases read-only with the fons command line: CSV and Parquet, Postgres, MySQL, SQLite, DuckDB, Redshift, Trino (Hive), Presto, Snowflake and Spark. Needs the fons program.",
   "icon": "./.claude-plugin/icon.png",
   "version": "0.6.0",
   "author": {
@@ -14,7 +14,6 @@
   "keywords": [
     "sql",
     "data",
-    "mcp",
     "duckdb",
     "postgres",
     "redshift",
