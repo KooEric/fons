@@ -44,7 +44,7 @@ arche와 함께 쓰면 차이가 더 커집니다. "순매출", "활성 고객"�
 claude mcp add fons -- /절대/경로/fons mcp
 ```
 
-Claude Code 플러그인도 있습니다. `fons`는 도구 쓰는 순서를 알려 주고 MCP 서버 추가를 도와주는 스킬이고, `fons-mcp`는 같은 스킬에 MCP 서버 설정까지 들어 있습니다. 둘 다 fons 바이너리는 없으니 아래 설치를 먼저 하고 `fons version`이 실행되는지 확인하세요. 플러그인이 무엇을 추가하고 데이터가 어디로 가는지는 [plugins/fons](plugins/fons/README.md)에 적었습니다.
+Claude Code 플러그인도 있습니다. `fons-mcp`는 이 MCP 서버와 도구 쓰는 법을 알려 주는 짧은 스킬을 함께 추가합니다. `fons`는 스킬만 있는 플러그인으로, Claude가 셸에서 fons 명령어(`fons tables`, `fons sql`)를 실행합니다. 마스킹, 정책, 조회 기록은 똑같이 적용됩니다. 둘 다 fons 바이너리는 없으니 아래 설치를 먼저 하고 `fons version`이 실행되는지 확인하세요. 플러그인이 무엇을 추가하고 데이터가 어디로 가는지는 [plugins/fons](plugins/fons/README.md)에 적었습니다.
 
 ```
 /plugin marketplace add KooEric/fons

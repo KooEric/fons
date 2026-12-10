@@ -148,8 +148,9 @@ access beyond your sources, sensitive columns are masked and results are capped.
 claude mcp add fons -- /absolute/path/to/fons mcp
 ```
 
-Or install the Claude Code plugin. `fons` is a skill that tells Claude how to use the tools
-and helps add the server; `fons-mcp` is the same skill with the server already configured.
+Or install a Claude Code plugin. `fons-mcp` adds this server and a short skill on how to use
+its tools. `fons` is a skill only: Claude runs the fons commands (`fons tables`, `fons sql`)
+in the shell, with the same masking, policy and audit record.
 Neither includes the fons binary, so install fons first and check that `fons version` runs:
 
 ```
