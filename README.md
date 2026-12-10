@@ -49,6 +49,18 @@ brew tap KooEric/fons https://github.com/KooEric/fons
 brew install KooEric/fons/fons
 ```
 
+### Claude Code plugin: two lines
+
+With fons installed, add it to Claude Code:
+
+```text
+/plugin marketplace add KooEric/fons
+/plugin install fons@fons
+```
+
+Claude then runs the fons commands in the shell, read-only. `fons-mcp@fons` installs the MCP
+server instead. Details are under [For AI agents](#for-ai-agents-fons-mcp).
+
 Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the release
 ([.github/workflows/release.yml](.github/workflows/release.yml)).
 
