@@ -1,3 +1,5 @@
+<img src="docs/assets/fons-icon.svg" width="72" height="72" alt="fons icon">
+
 # fons
 
 **어떤 데이터든, 바이너리 하나로 쿼리한다.**

@@ -1,3 +1,5 @@
+<img src="docs/assets/fons-icon.svg" width="72" height="72" alt="fons icon">
+
 # fons
 
 **Query anything, from one binary.**
