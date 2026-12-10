@@ -133,6 +133,11 @@ func localTables(ctx context.Context, rf runFlags, s config.Entry, schemas []str
 	if s.Kind == config.KindFiles {
 		return []string{s.Name}, nil // a files source is one table, read by its name
 	}
+	if s.Kind == config.KindSQLite {
+		// SQLite lists its own tables: through DuckDB one view that only SQLite can read
+		// (julianday, date modifiers) made the whole list come back empty.
+		return engine.SQLiteTables(ctx, s)
+	}
 	e, err := open(ctx, rf)
 	if err != nil {
 		return nil, err

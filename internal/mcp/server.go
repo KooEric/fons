@@ -780,6 +780,9 @@ func (s *Server) query(ctx context.Context, all []config.Entry, q, source string
 		return v, err
 	}
 	refs := engine.Referenced(q, all)
+	if len(refs) == 0 {
+		refs = soleSQLite(all) // SQL pasted from the app's code names its tables bare
+	}
 	for _, r := range refs {
 		if config.IsRemote(r.Kind) {
 			return nil, fmt.Errorf("%s is a %s source: pass source=%q and write %s SQL with schema.table names (no %s. prefix)", r.Name, r.Kind, r.Name, r.Kind, r.Name)
@@ -804,7 +807,7 @@ func (s *Server) query(ctx context.Context, all []config.Entry, q, source string
 	}
 	defer e.Close()
 	if err := guard.Local(ctx, e.TablesIn, q, refs); err != nil {
-		return nil, err
+		return nil, withSQLite(err, ran, liteErr)
 	}
 	if err := e.CheckSelect(ctx, q); err != nil {
 		return nil, withSQLite(err, ran, liteErr)
@@ -821,16 +824,36 @@ func (s *Server) sqlite(ctx context.Context, q string, n int, refs []config.Entr
 		return nil, false, err
 	}
 	defer e.Close()
-	if err := guard.Local(ctx, e.TablesInSQLite, q, refs); err != nil {
-		return nil, false, err
+	parsed := true
+	if err := guard.LocalMask(ctx, e.TablesInSQLite, q, refs); err != nil {
+		if !errors.Is(err, guard.ErrUnreadable) {
+			return nil, false, err
+		}
+		parsed = false // SQLite's authorizer applies the policy, masked columns unread
 	}
-	rows, done, ran, err := e.SQLite(ctx, refs, q)
+	rows, done, ran, err := e.SQLite(ctx, refs, q, guard.SQLitePolicy(refs[0], parsed))
 	if !ran || err != nil {
 		return nil, ran, err
 	}
 	defer done()
 	v, err := s.collect(rows, n, refs...)
 	return v, true, err
+}
+
+// soleSQLite is the only local source when it is a SQLite file, so a query that names no
+// source (FROM users, as in the app's own code) can run in it. SQLite's authorizer keeps
+// it to that file's tables and the policy.
+func soleSQLite(all []config.Entry) []config.Entry {
+	var local []config.Entry
+	for _, e := range all {
+		if !config.IsRemote(e.Kind) {
+			local = append(local, e)
+		}
+	}
+	if len(local) == 1 && local[0].Kind == config.KindSQLite {
+		return local
+	}
+	return nil
 }
 
 // withSQLite adds SQLite's own error to DuckDB's when a query ran in both and failed in both.

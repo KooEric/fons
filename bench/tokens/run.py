@@ -164,6 +164,18 @@ def verify_setup(arm, q, args, work):
             "--system-prompt", sp], env
 
 
+def readonly_copy(db):
+    """A read-only copy of db in a folder of its own, for one shell run. The shell agent can
+    write wherever it likes; with the shared file it once saved views into it that later
+    runs used, so each run gets a fresh copy it cannot change."""
+    d = tempfile.mkdtemp(prefix="fonsbench-db-")
+    path = os.path.join(d, os.path.basename(db))
+    shutil.copyfile(db, path)
+    os.chmod(path, 0o444)
+    os.chmod(d, 0o555)
+    return path
+
+
 def arm_setup(arm, args, work, q=None):
     """Returns (claude args, env) for one arm."""
     if q is not None and "change" in q:
@@ -175,7 +187,7 @@ def arm_setup(arm, args, work, q=None):
         sp = BASE + " " + HOW["psql"] + note
         return ["--tools", "Bash", "--allowedTools", "Bash", "--system-prompt", sp], dict(args.pg_env)
     if arm == "direct":
-        sp = BASE + " " + HOW["direct"].format(db=os.path.abspath(args.db)) + note
+        sp = BASE + " " + HOW["direct"].format(db=readonly_copy(args.db)) + note
         return ["--tools", "Bash", "--allowedTools", "Bash", "--system-prompt", sp], {}
     binary = {"fons-before": args.fons_before, "fons-after": args.fons_after, "fons-json": args.fons_after,
               "fons-arche": args.fons_after}[arm]

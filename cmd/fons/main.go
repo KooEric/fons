@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -418,7 +419,7 @@ func attachFor(ctx context.Context, rf runFlags, query string) (*engine.Engine, 
 	}
 	parse := e.TablesIn
 	if len(srcs) == 1 && srcs[0].Kind == config.KindSQLite {
-		parse = e.TablesInSQLite // it runs in SQLite first; see engine.SQLite
+		parse = e.TablesInSQLite
 	}
 	if err := guard.Local(ctx, parse, query, srcs); err != nil {
 		e.Close()
@@ -633,17 +634,24 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		}
 	}
 	trail.Sources = referencedNames(query)
-	e, srcs, err := attachFor(ctx, rf, query)
-	if err != nil {
-		return err
+	lite, done, ran, liteErr := sqliteFirst(ctx, rf, query)
+	if !ran && liteErr != nil {
+		return fail(exitError, "%v", liteErr)
 	}
-	defer e.Close()
 	var rows output.Rows
-	lite, done, ran, liteErr := e.SQLite(ctx, srcs, query)
+	var srcs []config.Entry
 	if ran && liteErr == nil {
 		defer done()
 		rows = lite
+		all, _ := config.LoadAll()
+		srcs = engine.Referenced(query, all)
 	} else {
+		e, s, err := attachFor(ctx, rf, query)
+		if err != nil {
+			return err
+		}
+		defer e.Close()
+		srcs = s
 		also := ""
 		if ran {
 			also = fmt.Sprintf("\n(as SQLite SQL: %v)", liteErr)
@@ -669,6 +677,32 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "stopped at %d rows (--max-rows); use fons pull to save everything\n", res.Rows)
 	}
 	return nil
+}
+
+// sqliteFirst runs a query that reads one SQLite source in SQLite itself (engine.SQLite).
+// ran false with no error: the query does not qualify, use DuckDB.
+func sqliteFirst(ctx context.Context, rf runFlags, query string) (*sql.Rows, func(), bool, error) {
+	all, err := config.LoadAll()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	srcs := engine.Referenced(query, all)
+	if len(srcs) != 1 || srcs[0].Kind != config.KindSQLite {
+		return nil, nil, false, nil
+	}
+	e, err := open(ctx, rf)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer e.Close()
+	parsed := true
+	if err := guard.LocalMask(ctx, e.TablesInSQLite, query, srcs); err != nil {
+		if !errors.Is(err, guard.ErrUnreadable) {
+			return nil, nil, false, err
+		}
+		parsed = false
+	}
+	return e.SQLite(ctx, srcs, query, guard.SQLitePolicy(srcs[0], parsed))
 }
 
 func cmdPull(ctx context.Context, args []string, w io.Writer) error {
