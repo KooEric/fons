@@ -23,6 +23,8 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
+      - name: the two Claude plugins share one skill
+        run: cmp plugins/fons/skills/fons/SKILL.md plugins/fons-mcp/skills/fons/SKILL.md
       - name: test, with the memory budget
         run: go test ./...
         env:

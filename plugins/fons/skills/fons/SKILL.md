@@ -6,9 +6,19 @@ description: Look at and query the person's registered data sources (CSV/Parquet
 # fons
 
 The fons MCP server exposes the sources in the person's `sources.yaml`, read-only.
-The `fons` CLI must be installed and on PATH (`brew install KooEric/fons/fons` or the
-install script in the README). If the tools are missing, tell the person that the plugin
-needs the fons binary on PATH and point to those two commands; do not install it yourself.
+
+## Setup, when the fons tools are missing
+
+If `list_sources` and the other fons tools are not available in this session:
+
+1. Run `fons version`. If the command is not found, tell the person that fons is a separate
+   program and point them to `brew install KooEric/fons/fons` or the install section of
+   https://github.com/KooEric/fons. Do not install it yourself.
+2. If fons runs, ask the person whether to add it as an MCP server, and with their OK run
+   `claude mcp add fons -- fons mcp` (add `--scope user` if they want it in every project).
+   The tools appear once Claude Code is restarted.
+3. If `fons ls` shows no sources, the person registers one with `fons add <name> <location>`.
+   Registering sources is their step, because a location can hold a password reference.
 
 ## Steps
 
@@ -34,7 +44,8 @@ Every call adds its reply to the context, so use few calls.
 
 ## Never
 
-- Ask for or print credentials. Sources hold `${VAR}` references; fons reads them itself.
+- Ask for or print credentials. Sources refer to environment variables, and fons reads
+  them itself.
 - Try to write, create or change anything: the tools refuse it and the person did not
   ask for it.
 - Register new sources: that is the person's step (`fons add <name> <location>`).

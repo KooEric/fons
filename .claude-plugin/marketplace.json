@@ -9,7 +9,12 @@
     {
       "name": "fons",
       "source": "./plugins/fons",
-      "description": "Let Claude look at and query your files and databases read-only, through fons mcp. Needs the fons binary on your PATH."
+      "description": "The fons skill: Claude checks that fons is installed, helps add it as an MCP server, then queries your sources read-only."
+    },
+    {
+      "name": "fons-mcp",
+      "source": "./plugins/fons-mcp",
+      "description": "The fons skill plus the fons MCP server already configured. Needs the fons binary on your PATH."
     }
   ]
 }
