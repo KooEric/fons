@@ -148,12 +148,13 @@ access beyond your sources, sensitive columns are masked and results are capped.
 claude mcp add fons -- /absolute/path/to/fons mcp
 ```
 
-Or install the Claude Code plugin, which adds the server and a short skill on how to use it.
-The plugin does not include fons, so install fons first and check that `fons version` runs:
+Or install the Claude Code plugin. `fons` is a skill that tells Claude how to use the tools
+and helps add the server; `fons-mcp` is the same skill with the server already configured.
+Neither includes the fons binary, so install fons first and check that `fons version` runs:
 
 ```
 /plugin marketplace add KooEric/fons
-/plugin install fons@fons
+/plugin install fons@fons        # or fons-mcp@fons
 ```
 
 What the plugin adds and where data goes: [plugins/fons](plugins/fons/README.md).
