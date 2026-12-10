@@ -1,0 +1,29 @@
+{
+  "name": "fons",
+  "displayName": "fons",
+  "description": "Read-only SQL over your own data sources: CSV and Parquet files, Postgres, MySQL, SQLite, DuckDB, Redshift, Trino (Hive), Presto, Snowflake and Spark. Needs the fons binary on your PATH.",
+  "icon": "./.claude-plugin/icon.png",
+  "version": "0.6.0",
+  "author": {
+    "name": "KooEric",
+    "url": "https://github.com/KooEric"
+  },
+  "homepage": "https://github.com/KooEric/fons",
+  "repository": "https://github.com/KooEric/fons",
+  "license": "Apache-2.0",
+  "supportUrl": "https://github.com/KooEric/fons/issues",
+  "documentationUrl": "https://github.com/KooEric/fons/blob/main/docs/mcp.md",
+  "privacyPolicyUrl": "https://github.com/KooEric/fons/tree/main/plugins/fons#where-data-goes",
+  "keywords": [
+    "sql",
+    "data",
+    "mcp",
+    "duckdb",
+    "postgres",
+    "redshift",
+    "trino",
+    "snowflake",
+    "spark",
+    "read-only"
+  ]
+}

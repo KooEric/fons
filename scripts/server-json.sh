@@ -5,6 +5,9 @@
 set -eu
 version="$1" sums="$2"
 url="https://github.com/KooEric/fons/releases/download/v$version"
+# The registry refuses a description over 100 characters.
+description="Read-only SQL over files, Postgres, MySQL, Redshift, Trino, Snowflake and Spark, from one binary."
+[ "${#description}" -le 100 ] || { echo "description is ${#description} characters, the registry allows 100" >&2; exit 1; }
 pkg() {
   file="fons_${version}_$1.mcpb"
   sha="$(grep " $file\$" "$sums" | cut -d' ' -f1)"
@@ -16,7 +19,8 @@ cat <<JSON
   "\$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.KooEric/fons",
   "title": "fons",
-  "description": "Read-only SQL over files, Postgres, MySQL, Redshift, Trino/Hive, Snowflake, Spark and more, from one binary.",
+  "description": "$description",
+  "websiteUrl": "https://kooeric.github.io/projects/fons/",
   "repository": {"url": "https://github.com/KooEric/fons", "source": "github"},
   "version": "$version",
   "packages": [

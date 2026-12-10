@@ -14,7 +14,7 @@ fons add shop  'postgres://app:${SHOP_PG_PASSWORD}@db.internal/shop'
 fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id = o.user_id group by 1"
 ```
 
-> Status: early prototype (private). Files and local queries are tested on Linux in CI and here.
+> Status: early (0.x). Files and local queries are tested on Linux in CI and here.
 > Postgres, MySQL and SQLite go through DuckDB extensions that download on first use and have
 > not yet been run against a live server.
 
@@ -148,12 +148,15 @@ access beyond your sources, sensitive columns are masked and results are capped.
 claude mcp add fons -- /absolute/path/to/fons mcp
 ```
 
-Or install the Claude Code plugin, which adds the server and a short skill on how to use it
-(fons must be on your PATH):
+Or install the Claude Code plugin, which adds the server and a short skill on how to use it.
+The plugin does not include fons, so install fons first and check that `fons version` runs:
 
 ```
-/plugin install fons --marketplace KooEric/fons
+/plugin marketplace add KooEric/fons
+/plugin install fons@fons
 ```
+
+What the plugin adds and where data goes: [plugins/fons](plugins/fons/README.md).
 
 Each release also ships `fons_<version>_<os>_<arch>.mcpb` bundles and a `server.json` for the
 [MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.KooEric/fons`).

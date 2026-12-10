@@ -1,0 +1,47 @@
+name: registry
+
+# Publish a release's server.json to the MCP Registry (registry.modelcontextprotocol.io) as
+# io.github.KooEric/fons. The release workflow calls this after each tagged release. To
+# publish an existing release by hand: Actions > registry > Run workflow, with its version.
+# GitHub's OIDC token proves this repository owns the io.github.KooEric namespace, so no
+# secret is stored.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, such as 0.6.0"
+        required: true
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: server.json from the release's checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          VERSION="${VERSION#v}"
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt --dir /tmp
+          scripts/server-json.sh "$VERSION" /tmp/checksums.txt > server.json
+          cat server.json
+      - name: mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          ./mcp-publisher --help >/dev/null
+      - name: publish
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish server.json

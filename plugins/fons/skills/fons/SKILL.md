@@ -1,14 +1,14 @@
 ---
 name: fons
-description: Look at and query the person's registered data sources (CSV/Parquet files, Postgres, MySQL, SQLite, DuckDB, Redshift, Trino or Presto including Hive tables) read-only through the fons MCP tools. Use when they ask what is in a table, how many rows match, or to compare numbers across sources.
+description: Look at and query the person's registered data sources (CSV/Parquet files, Postgres, MySQL, SQLite, DuckDB, Redshift, Trino or Presto including Hive tables, Snowflake, Spark) read-only through the fons MCP tools. Use when they ask what is in a table, how many rows match, or to compare numbers across sources.
 ---
 
 # fons
 
 The fons MCP server exposes the sources in the person's `sources.yaml`, read-only.
-The `fons` CLI must be installed and on PATH (`brew install KooEric/fons/fons`, the
-install script in the README, or `go install github.com/KooEric/fons/cmd/fons@latest`).
-If the tools are missing, say so and point to that; do not try to install it yourself.
+The `fons` CLI must be installed and on PATH (`brew install KooEric/fons/fons` or the
+install script in the README). If the tools are missing, tell the person that the plugin
+needs the fons binary on PATH and point to those two commands; do not install it yourself.
 
 ## Steps
 
