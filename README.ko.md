@@ -44,6 +44,13 @@ arche와 함께 쓰면 차이가 더 커집니다. "순매출", "활성 고객"�
 claude mcp add fons -- /절대/경로/fons mcp
 ```
 
+Claude Code 플러그인으로 설치하면 MCP 서버와 함께 도구 쓰는 순서를 알려 주는 짧은 스킬이 들어옵니다. 플러그인에는 fons 바이너리가 없으니 아래 설치를 먼저 하고 `fons version`이 실행되는지 확인하세요. 플러그인이 무엇을 추가하고 데이터가 어디로 가는지는 [plugins/fons](plugins/fons/README.md)에 적었습니다.
+
+```
+/plugin marketplace add KooEric/fons
+/plugin install fons@fons
+```
+
 소스마다 `sources.yaml`에 `policy`를 직접 적으면 CLI와 에이전트 모두에 같은 규칙이 걸립니다. 읽을 수 있는 테이블(`allow`, `deny`), 항상 가릴 컬럼(`mask`), 답 하나의 최대 행 수(`max_rows`), 그리고 Redshift·Trino·Presto에서 EXPLAIN 추정 스캔 행 수가 넘으면 거절(`max_scan_rows`)입니다. fons가 확인할 수 없는 쿼리는 거절합니다. 모든 조회는 내 컴퓨터의 `~/.local/state/fons/audit.jsonl`에 남고 `fons log`로 봅니다(누가: CLI 또는 어느 MCP 클라이언트, 어떤 SQL, 몇 행, 거절 이유). 자세한 내용은 [docs/sources-yaml.md#policy](docs/sources-yaml.md#policy)를 보세요.
 
 설치 (Linux·macOS, amd64·arm64):

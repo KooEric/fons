@@ -1,6 +1,6 @@
 {
   "name": "fons",
-  "description": "fons: read-only SQL over your data sources for Claude Code, through fons mcp.",
+  "description": "fons for Claude Code: read-only SQL over your files and databases.",
   "owner": {
     "name": "KooEric",
     "url": "https://github.com/KooEric"
@@ -8,8 +8,8 @@
   "plugins": [
     {
       "name": "fons",
-      "source": "./plugin",
-      "description": "Read-only SQL over your data sources (files, Postgres, MySQL, Redshift, Trino/Hive, Presto) through fons mcp."
+      "source": "./plugins/fons",
+      "description": "Let Claude look at and query your files and databases read-only, through fons mcp. Needs the fons binary on your PATH."
     }
   ]
 }
