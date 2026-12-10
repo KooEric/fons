@@ -1,0 +1,74 @@
+package mcp
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/KooEric/fons/internal/config"
+)
+
+// SQL written for SQLite or Cloudflare D1 runs in SQLite itself on a sqlite source, under
+// the same policy, and an unqualified table name cannot reach a denied table.
+func TestSQLiteNative(t *testing.T) {
+	setup(t)
+	path := filepath.Join(t.TempDir(), "app.sqlite")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		"CREATE TABLE users (id INTEGER, provider_id TEXT, created_at TEXT)",
+		"INSERT INTO users VALUES (1, 'kakao-123', '2026-01-01'), (2, 'naver-456', '2026-01-05'), (3, 'google-789', '2026-01-09')",
+		"CREATE TABLE push_tokens (user_id INTEGER, token TEXT)",
+		"INSERT INTO push_tokens VALUES (1, 'tok-secret')",
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	home := os.Getenv("FONS_HOME")
+	f, err := config.Read(filepath.Join(home, "sources.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Sources["lite"] = config.Source{Kind: config.KindSQLite, URL: path, Policy: &config.Policy{
+		Deny: []string{"push_tokens"}, Mask: []string{"provider_id"},
+	}}
+	if err := config.Write(filepath.Join(home, "sources.yaml"), f); err != nil {
+		t.Fatal(err)
+	}
+	r := session(t, New(Options{Format: "json"}),
+		call(1, "query", map[string]any{"sql": "select count(*) as n from lite.users where created_at >= date('2026-01-10', '-7 days')"}),
+		call(2, "query", map[string]any{"sql": "select 7/2 as x from lite.users limit 1"}),
+		call(3, "query", map[string]any{"sql": "select id, provider_id from lite.users order by id"}),
+		call(4, "query", map[string]any{"sql": "select * from lite.push_tokens"}),
+		call(5, "query", map[string]any{"sql": "select u.id from lite.users u, push_tokens p where p.user_id = u.id"}),
+		call(6, "query", map[string]any{"sql": "select token from push_tokens"}),
+		call(7, "query", map[string]any{"sql": "select id from lite.users; delete from lite.users"}),
+		call(8, "query", map[string]any{"sql": "select u.id, exists (select 1 from lite.push_tokens p where p.user_id = u.id) as has_token from lite.users u"}),
+		call(9, "query", map[string]any{"sql": "select name from lite.users u, pragma_table_info('push_tokens')"}),
+		call(10, "query", map[string]any{"sql": "select u.id, exists (select 1 from lite.users v where v.id > u.id) as has_later from lite.users u order by 1"}),
+	)
+	want := map[float64]string{1: `[[2]]`, 2: `[[3]]`, 10: `[[1,1],[2,1],[3,0]]`}
+	for id, w := range want {
+		got, isErr := text(t, r[id])
+		if isErr || !strings.Contains(strings.ReplaceAll(got, " ", ""), `"rows":`+w) {
+			t.Errorf("%v: %v %s", id, isErr, got)
+		}
+	}
+	if got, isErr := text(t, r[3]); isErr || strings.Contains(got, "kakao") || !strings.Contains(got, "provider_id") {
+		t.Errorf("mask: %v %s", isErr, got)
+	}
+	for _, id := range []float64{4, 5, 6, 7, 8, 9} {
+		got, isErr := text(t, r[id])
+		if !isErr || strings.Contains(got, "tok-secret") {
+			t.Errorf("%v should be refused: %v %s", id, isErr, got)
+		}
+	}
+}

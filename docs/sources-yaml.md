@@ -53,7 +53,7 @@ fons writes both files with mode `0600`.
 | `files` | a path or glob ending in `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.xlsx` (optionally `.gz`/`.zst`), or a folder ending in `/` (Parquet, recursive). `s3://`, `gs://`, `r2://`, `https://` work too | a view over DuckDB `read_csv` / `read_json` / `read_parquet` / `read_xlsx` |
 | `postgres` | `postgres://user:${VAR}@host:port/db` | DuckDB `postgres` extension, `READ_ONLY` |
 | `mysql` | `mysql://user:${VAR}@host:port/db` | DuckDB `mysql` extension, `READ_ONLY` |
-| `sqlite` | a file path, or `sqlite:<path>` | DuckDB `sqlite` extension, `READ_ONLY`. Queries are DuckDB SQL; `julianday()` is added with SQLite's values, so SQLite or D1 code that uses it runs as written |
+| `sqlite` | a file path, or `sqlite:<path>` | A query that reads only this source runs in SQLite itself first (file opened read-only, `query_only`, every table named `<source>.<table>`), so SQLite or D1 SQL such as `date('now', '-7 days')` runs as written and gives SQLite's answer. If SQLite refuses it, or it joins other sources, it runs in DuckDB through the `sqlite` extension, `READ_ONLY`, where `julianday()` is added with SQLite's values |
 | `duckdb` | a `.duckdb` file path | `ATTACH ... (READ_ONLY)` |
 | `redshift` | `redshift://user:${VAR}@host:5439/db`, optional `?sslmode=` (default `require`) | Postgres wire protocol (pgx, simple protocol); query runs inside Redshift |
 | `trino` | `trino://user:${VAR}@host[:443]/catalog[/schema]`; `trino+http://` without TLS (port 8080) | Trino client; query runs inside Trino. Hive, Iceberg and Delta tables are reached through its catalogs |

@@ -416,7 +416,11 @@ func attachFor(ctx context.Context, rf runFlags, query string) (*engine.Engine, 
 			return nil, nil, fail(exitError, "%v", err)
 		}
 	}
-	if err := guard.Local(ctx, e.TablesIn, query, srcs); err != nil {
+	parse := e.TablesIn
+	if len(srcs) == 1 && srcs[0].Kind == config.KindSQLite {
+		parse = e.TablesInSQLite // it runs in SQLite first; see engine.SQLite
+	}
+	if err := guard.Local(ctx, parse, query, srcs); err != nil {
 		e.Close()
 		return nil, nil, fail(exitError, "%v", err)
 	}
@@ -634,14 +638,26 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		return err
 	}
 	defer e.Close()
-	if err := e.CheckSelect(ctx, query); err != nil {
-		return fail(exitError, "%v", err)
+	var rows output.Rows
+	lite, done, ran, liteErr := e.SQLite(ctx, srcs, query)
+	if ran && liteErr == nil {
+		defer done()
+		rows = lite
+	} else {
+		also := ""
+		if ran {
+			also = fmt.Sprintf("\n(as SQLite SQL: %v)", liteErr)
+		}
+		if err := e.CheckSelect(ctx, query); err != nil {
+			return fail(exitError, "%v%s", err, also)
+		}
+		r, err := e.DB().QueryContext(ctx, query)
+		if err != nil {
+			return fail(exitError, "%v%s", err, also)
+		}
+		defer r.Close()
+		rows = r
 	}
-	rows, err := e.DB().QueryContext(ctx, query)
-	if err != nil {
-		return fail(exitError, "%v", err)
-	}
-	defer rows.Close()
 	opts = policyOptions(opts, srcs...)
 	res, err := output.Print(w, rows, opts)
 	if err != nil {

@@ -39,6 +39,9 @@ type maskWalk struct {
 	err    error
 	inExpr int // depth of subqueries used as values, where no masked column may be named
 	inSet  int // depth of set operations (UNION, INTERSECT, EXCEPT), the same, and no *
+	// byPosition allows ORDER BY 1 or ALL in the SELECT being walked: its select list has
+	// no * and no masked column, so a position can only point at a column that is not masked.
+	byPosition bool
 }
 
 func (m *maskWalk) fail(format string, a ...any) {
@@ -54,8 +57,13 @@ func (m *maskWalk) collectNames(v any) {
 			m.collectNames(c)
 		}
 	case map[string]any:
+		// Table references only: a subquery used as a value (EXISTS (...) AS has_action)
+		// is an expression, has a class, and its alias names a value, not a row.
 		switch x["type"] {
 		case "BASE_TABLE", "SUBQUERY", "TABLE_FUNCTION", "JOIN", "PIVOT":
+			if x["class"] != nil {
+				break
+			}
 			if a, _ := x["alias"].(string); a != "" {
 				m.names[strings.ToLower(a)] = true
 			}
@@ -87,9 +95,12 @@ func (m *maskWalk) node(x map[string]any) {
 	switch x["type"] {
 	case "SET_OPERATION_NODE":
 		m.inSet++
+		saved := m.byPosition
+		m.byPosition = false
 		for _, c := range x {
 			m.walk(c)
 		}
+		m.byPosition = saved
 		m.inSet--
 		return
 	case "PIVOT":
@@ -122,10 +133,15 @@ func (m *maskWalk) node(x map[string]any) {
 			om, _ := o.(map[string]any)
 			e, _ := om["expression"].(map[string]any)
 			if e["class"] == "CONSTANT" || e["class"] == "STAR" {
-				m.fail("ORDER BY a position or ALL is not allowed while columns are masked; order by column names")
-				return
+				if !m.byPosition {
+					m.fail("ORDER BY a position or ALL is not allowed while columns are masked; order by column names")
+					return
+				}
+				continue
 			}
+			m.walk(o)
 		}
+		return
 	}
 	if x["class"] == "SUBQUERY" {
 		m.inExpr++
@@ -164,12 +180,15 @@ func (m *maskWalk) node(x map[string]any) {
 		}
 	}
 	if x["type"] == "SELECT_NODE" {
+		items, _ := x["select_list"].([]any)
+		saved := m.byPosition
+		m.byPosition = m.inSet == 0 && !m.showsMaskedOrStar(items)
 		for k, c := range x {
 			if k != "select_list" {
 				m.walk(c)
 			}
 		}
-		items, _ := x["select_list"].([]any)
+		m.byPosition = saved
 		for _, it := range items {
 			if m.plainMasked(it) {
 				continue // shown under its own name, so the result masks it
@@ -181,6 +200,40 @@ func (m *maskWalk) node(x map[string]any) {
 	for _, c := range x {
 		m.walk(c)
 	}
+}
+
+// showsMaskedOrStar reports a select list with a * or a masked column anywhere in it.
+func (m *maskWalk) showsMaskedOrStar(items []any) bool {
+	found := false
+	var look func(v any)
+	look = func(v any) {
+		switch x := v.(type) {
+		case []any:
+			for _, c := range x {
+				look(c)
+			}
+		case map[string]any:
+			if x["class"] == "STAR" {
+				found = true
+				return
+			}
+			if x["class"] == "COLUMN_REF" {
+				names, _ := x["column_names"].([]any)
+				if len(names) > 0 {
+					last, _ := names[len(names)-1].(string)
+					if m.masked[strings.ToLower(last)] {
+						found = true
+						return
+					}
+				}
+			}
+			for _, c := range x {
+				look(c)
+			}
+		}
+	}
+	look(items)
+	return found
 }
 
 // plainMasked reports a select item that is a masked column kept under its own name.

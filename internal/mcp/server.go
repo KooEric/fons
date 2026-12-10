@@ -225,7 +225,7 @@ func tools() []map[string]any {
 			"inputSchema": obj(map[string]any{"table": str("")}, "table"), "annotations": ro},
 		{"name": "peek", "description": "Sample rows, sensitive columns masked.",
 			"inputSchema": obj(map[string]any{"table": str(""), "rows": num("Default 5, at most 50.")}, "table"), "annotations": ro},
-		{"name": "query", "description": "Run one read-only SELECT; rows come back capped. Local sources: DuckDB SQL, tables named <source>.<schema>.<table>, no source argument. " +
+		{"name": "query", "description": "Run one read-only SELECT; rows come back capped. Local sources: DuckDB SQL (one SQLite source: SQLite SQL also works), tables named <source>.<schema>.<table>, no source argument. " +
 			"Remote sources (redshift, trino, presto, snowflake, spark): pass source, write that engine's SQL.",
 			"inputSchema": obj(map[string]any{"sql": str(""), "source": str("Only for a remote source; omit it for local ones."),
 				"max_rows": num("Default 200.")}, "sql"), "annotations": ro},
@@ -785,18 +785,60 @@ func (s *Server) query(ctx context.Context, all []config.Entry, q, source string
 			return nil, fmt.Errorf("%s is a %s source: pass source=%q and write %s SQL with schema.table names (no %s. prefix)", r.Name, r.Kind, r.Name, r.Kind, r.Name)
 		}
 	}
+	// SQL on one SQLite source runs in SQLite itself first; DuckDB only parses it there,
+	// so the source is attached to DuckDB only if SQLite refuses the query.
+	ran, liteErr := false, error(nil)
+	if len(refs) == 1 && refs[0].Kind == config.KindSQLite {
+		v, r, err := s.sqlite(ctx, q, n, refs)
+		if r && err == nil {
+			return v, nil
+		}
+		if !r && err != nil {
+			return nil, err
+		}
+		ran, liteErr = r, err
+	}
 	e, err := s.open(ctx, refs)
 	if err != nil {
-		return nil, err
+		return nil, withSQLite(err, ran, liteErr)
 	}
 	defer e.Close()
-	if err := e.CheckSelect(ctx, q); err != nil {
-		return nil, err
-	}
 	if err := guard.Local(ctx, e.TablesIn, q, refs); err != nil {
 		return nil, err
 	}
-	return s.rows(ctx, e, q, n, refs...)
+	if err := e.CheckSelect(ctx, q); err != nil {
+		return nil, withSQLite(err, ran, liteErr)
+	}
+	v, err := s.rows(ctx, e, q, n, refs...)
+	return v, withSQLite(err, ran, liteErr)
+}
+
+// sqlite checks q against the policy with DuckDB's parser and runs it in SQLite. ran is
+// false when the query does not qualify; a policy refusal comes back with ran false too.
+func (s *Server) sqlite(ctx context.Context, q string, n int, refs []config.Entry) (any, bool, error) {
+	e, err := s.open(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	defer e.Close()
+	if err := guard.Local(ctx, e.TablesInSQLite, q, refs); err != nil {
+		return nil, false, err
+	}
+	rows, done, ran, err := e.SQLite(ctx, refs, q)
+	if !ran || err != nil {
+		return nil, ran, err
+	}
+	defer done()
+	v, err := s.collect(rows, n, refs...)
+	return v, true, err
+}
+
+// withSQLite adds SQLite's own error to DuckDB's when a query ran in both and failed in both.
+func withSQLite(err error, ran bool, liteErr error) error {
+	if err == nil || !ran || liteErr == nil {
+		return err
+	}
+	return fmt.Errorf("%w\n(as SQLite SQL: %v)", err, liteErr)
 }
 
 func argString(args map[string]any, k string) string {

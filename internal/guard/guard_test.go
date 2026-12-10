@@ -108,6 +108,14 @@ func TestMasked(t *testing.T) {
 		"WITH a AS (SELECT user_id, substr(day, 1, 10) AS d FROM shop.logs UNION SELECT user_id, day FROM shop.orders) SELECT count(*) FROM a",
 		"SELECT id FROM shop.users EXCEPT SELECT user_id FROM shop.orders WHERE EXISTS (SELECT * FROM shop.users)",
 		"SELECT email FROM shop.users WHERE id IN (SELECT id FROM shop.users UNION SELECT user_id FROM shop.orders)",
+		// a subquery used as a value names a value, not a row
+		"SELECT u.id, EXISTS (SELECT 1 FROM shop.orders o WHERE o.user_id = u.id) AS has_order FROM shop.users u",
+		"WITH a AS (SELECT u.id, EXISTS (SELECT 1 FROM shop.orders o WHERE o.user_id = u.id) AS has_order FROM shop.users u) SELECT sum(CASE WHEN has_order THEN 1 ELSE 0 END) AS n FROM a",
+		"SELECT has_order, count(*) FROM (SELECT (SELECT count(*) FROM shop.orders o WHERE o.user_id = u.id) > 0 AS has_order FROM shop.users u) t GROUP BY has_order",
+		// positions are fine when the select list shows no masked column and no *
+		"SELECT name, count(*) FROM shop.users GROUP BY 1 ORDER BY 2 DESC",
+		"SELECT id, name FROM shop.users ORDER BY ALL",
+		"SELECT d, n FROM (SELECT substr(day, 1, 7) AS d, count(*) AS n FROM shop.logs GROUP BY 1) t ORDER BY 1",
 	}
 	for _, q := range ok {
 		if err := Local(ctx, engine.ParseTables, q, all); err != nil {
@@ -140,6 +148,13 @@ func TestMasked(t *testing.T) {
 		"SELECT * FROM (SELECT email FROM shop.users) a JOIN (SELECT email FROM shop.users) b USING (email)",
 		"SELECT id, email FROM shop.users ORDER BY 2",
 		"SELECT id, email FROM shop.users ORDER BY ALL",
+		"SELECT * FROM shop.users ORDER BY 2",
+		"SELECT u.* FROM shop.users u ORDER BY 1",
+		"SELECT * FROM (SELECT id, email FROM shop.users) t ORDER BY 2",
+		"SELECT id FROM shop.users UNION SELECT user_id FROM shop.orders ORDER BY 1",
+		"SELECT id, (SELECT email FROM shop.users LIMIT 1) AS e FROM shop.orders ORDER BY 2",
+		// a value alias still cannot hide a whole row
+		"SELECT EXISTS (SELECT 1) AS u, u FROM shop.users u",
 		// a whole row named with its source
 		"SELECT shop.users AS r FROM shop.users",
 	}
