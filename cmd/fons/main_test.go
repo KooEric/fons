@@ -369,3 +369,64 @@ func TestProjectSecretsNeedTrustCLI(t *testing.T) {
 		t.Errorf("own entry not trusted: %s", errs)
 	}
 }
+
+// A SQLite source: catalog lists every table even when a view uses SQLite-only functions,
+// and fons sql runs D1 SQL in SQLite itself under the policy.
+func TestSQLiteSource(t *testing.T) {
+	f := newFons(t)
+	path := filepath.Join(f.dir, "app.sqlite")
+	conn, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		"CREATE TABLE users (id INTEGER, provider_id TEXT, created_at TEXT)",
+		"INSERT INTO users VALUES (1, 'kakao-1', '2026-01-01'), (2, 'naver-2', '2026-01-08')",
+		"CREATE TABLE push_tokens (user_id INTEGER, token TEXT)",
+		"INSERT INTO push_tokens VALUES (1, 'tok-secret')",
+		"CREATE VIEW weekly AS SELECT date(created_at, 'weekday 0', '-6 days') AS week, count(*) AS n FROM users GROUP BY 1",
+	} {
+		if _, err := conn.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	f.ok("add", "app", path)
+	cfg := filepath.Join(os.Getenv("FONS_HOME"), "sources.yaml")
+	b, _ := os.ReadFile(cfg)
+	yaml := strings.Replace(string(b), "kind: sqlite", "kind: sqlite\n        policy:\n            deny: [push_tokens]\n            mask: [provider_id]", 1)
+	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var doc catalogDoc
+	if err := json.Unmarshal([]byte(f.ok("catalog", "app", "--json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(doc.Sources[0].Tables, ","); got != "main.users,main.weekly" || doc.Sources[0].Error != "" {
+		t.Errorf("catalog: %q %q", got, doc.Sources[0].Error)
+	}
+	if out := f.ok("sql", "select week, n from app.main.weekly order by 1", "--format", "csv"); !strings.Contains(out, "2025-12-29,1") || !strings.Contains(out, "2026-01-05,1") {
+		t.Errorf("view: %s", out)
+	}
+	if out := f.ok("sql", "select 7/2 as x from app.main.users limit 1", "--format", "csv"); !strings.Contains(out, "\n3\n") {
+		t.Errorf("SQLite division: %q", out)
+	}
+	// the only local source: SQL pasted from the app's code, with bare names
+	if out := f.ok("sql", "select count(*) as n from users where created_at >= date('2026-01-08', '-1 days')", "--format", "csv"); !strings.Contains(out, "\n1\n") {
+		t.Errorf("bare names: %q", out)
+	}
+	if code, _, errs := f.run("sql", "select count(*) from app.users where created_at >= DATE '2026-01-01' - INTERVAL 7 DAY and created_at < date('now')"); code == 0 || !strings.HasPrefix(strings.TrimPrefix(errs, "fons: "), "as SQLite SQL:") {
+		t.Errorf("both errors, SQLite's first: %d %s", code, errs)
+	}
+	for _, q := range []string{
+		"select token from push_tokens",
+		"select token from app.push_tokens",
+		"select count(*) from app.users where exists (select 1 from push_tokens) limit 0, 1",
+		"select provider_id from app.users limit 0, 1",
+		"select id from app.users; delete from app.users",
+	} {
+		if code, out, _ := f.run("sql", q); code == 0 || strings.Contains(out, "tok-secret") || strings.Contains(out, "kakao") {
+			t.Errorf("%s: exit %d %s", q, code, out)
+		}
+	}
+}

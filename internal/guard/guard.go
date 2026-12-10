@@ -4,6 +4,7 @@ package guard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -177,9 +178,51 @@ func strictest(srcs []config.Entry) string {
 	return srcs[0].Name
 }
 
+// LocalMask is the part of Local that SQLite's authorizer cannot do for a query run in
+// SQLite itself (engine.SQLite): the masked-column rules. Tables, functions and SQLite's
+// own catalog are checked by the authorizer, after SQLite has resolved every name.
+func LocalMask(ctx context.Context, parse Parser, q string, srcs []config.Entry) error {
+	if len(config.MaskColumns(srcs...)) == 0 {
+		return nil
+	}
+	refs, err := parse(ctx, q)
+	if err != nil {
+		return refuse(srcs, err)
+	}
+	return checkMasked(refs, srcs)
+}
+
+// ErrUnreadable is wrapped by the refusal of a query DuckDB's parser cannot read. A query
+// that runs in SQLite itself is checked by SQLite's authorizer instead (engine.SQLite).
+var ErrUnreadable = errors.New("query not readable by DuckDB's parser")
+
 func refuse(srcs []config.Entry, err error) error {
 	return fmt.Errorf("policy of source %s: fons must read a query's tables before it runs, and %v; "+
-		"write plainer SQL (DuckDB-readable), or change the source's policy", strictest(srcs), err)
+		"write plainer SQL (DuckDB-readable), or change the source's policy%w", strictest(srcs), err, quiet{ErrUnreadable})
+}
+
+// quiet wraps an error for errors.Is without adding to the message.
+type quiet struct{ err error }
+
+func (q quiet) Error() string { return "" }
+func (q quiet) Unwrap() error { return q.err }
+
+// SQLitePolicy is what src's policy asks of a query run in SQLite itself. parsed tells
+// whether Local read the query; when it did not, masked columns may not be read at all.
+func SQLitePolicy(src config.Entry, parsed bool) engine.SQLitePolicy {
+	pol := engine.SQLitePolicy{LimitsTables: src.Policy.LimitsTables()}
+	if pol.LimitsTables {
+		pol.Table = func(name string) error { return Table(src, name) }
+	}
+	if !parsed {
+		for _, c := range config.MaskColumns(src) {
+			if pol.Masked == nil {
+				pol.Masked = map[string]bool{}
+			}
+			pol.Masked[strings.ToLower(strings.TrimSpace(c))] = true
+		}
+	}
+	return pol
 }
 
 func checkFunctions(refs engine.Refs, srcs []config.Entry) error {

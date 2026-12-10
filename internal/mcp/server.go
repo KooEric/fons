@@ -156,6 +156,9 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 		if s.hasRemote(sess) {
 			instructions += " " + remoteInstructions
 		}
+		if s.hasSQLite(sess) {
+			instructions += " " + sqliteInstructions
+		}
 		if c := s.opt.Context; c != nil && c.Text != "" {
 			instructions += "\n\n" + c.Text
 		}
@@ -238,6 +241,27 @@ const baseInstructions = "Read-only SQL over the user's sources. Use few calls a
 // remoteInstructions is added only when a remote source is registered.
 const remoteInstructions = "For a Redshift, Trino, Presto, Snowflake or Spark source pass source=<name> to query and " +
 	"write that engine's SQL with schema.table names (Hive tables are reached through Trino or Presto)."
+
+// sqliteInstructions is added when a SQLite source is registered.
+const sqliteInstructions = "A SQLite source runs SQLite SQL first (date('now', '-7 days'), julianday; the app's own SQL as written); DuckDB SQL works too."
+
+// hasSQLite tells whether the session can reach a SQLite source.
+func (s *Server) hasSQLite(sess *clientSession) bool {
+	load := config.LoadAll
+	if s.opt.GlobalOnly {
+		load = config.LoadGlobal
+	}
+	every, err := load()
+	if err != nil {
+		return false
+	}
+	for _, e := range sess.id.Filter(every) {
+		if e.Kind == config.KindSQLite {
+			return true
+		}
+	}
+	return false
+}
 
 // hasRemote tells whether the session can reach a source that runs queries itself.
 func (s *Server) hasRemote(sess *clientSession) bool {
@@ -780,23 +804,73 @@ func (s *Server) query(ctx context.Context, all []config.Entry, q, source string
 		return v, err
 	}
 	refs := engine.Referenced(q, all)
+	if len(refs) == 0 {
+		refs = engine.SoleSQLite(all) // SQL pasted from the app's code names its tables bare
+	}
 	for _, r := range refs {
 		if config.IsRemote(r.Kind) {
 			return nil, fmt.Errorf("%s is a %s source: pass source=%q and write %s SQL with schema.table names (no %s. prefix)", r.Name, r.Kind, r.Name, r.Kind, r.Name)
 		}
 	}
+	// SQL on one SQLite source runs in SQLite itself first; DuckDB only parses it there,
+	// so the source is attached to DuckDB only if SQLite refuses the query.
+	ran, liteErr := false, error(nil)
+	if len(refs) == 1 && refs[0].Kind == config.KindSQLite {
+		v, r, err := s.sqlite(ctx, q, n, refs)
+		if r && err == nil {
+			return v, nil
+		}
+		if !r && err != nil {
+			return nil, err
+		}
+		ran, liteErr = r, err
+	}
 	e, err := s.open(ctx, refs)
 	if err != nil {
-		return nil, err
+		return nil, withSQLite(err, ran, liteErr)
 	}
 	defer e.Close()
-	if err := e.CheckSelect(ctx, q); err != nil {
-		return nil, err
-	}
 	if err := guard.Local(ctx, e.TablesIn, q, refs); err != nil {
-		return nil, err
+		return nil, withSQLite(err, ran, liteErr)
 	}
-	return s.rows(ctx, e, q, n, refs...)
+	if err := e.CheckSelect(ctx, q); err != nil {
+		return nil, withSQLite(err, ran, liteErr)
+	}
+	v, err := s.rows(ctx, e, q, n, refs...)
+	return v, withSQLite(err, ran, liteErr)
+}
+
+// sqlite checks q against the policy with DuckDB's parser and runs it in SQLite. ran is
+// false when the query does not qualify; a policy refusal comes back with ran false too.
+func (s *Server) sqlite(ctx context.Context, q string, n int, refs []config.Entry) (any, bool, error) {
+	e, err := s.open(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	defer e.Close()
+	parsed := true
+	if err := guard.LocalMask(ctx, e.TablesInSQLite, q, refs); err != nil {
+		if !errors.Is(err, guard.ErrUnreadable) {
+			return nil, false, err
+		}
+		parsed = false // SQLite's authorizer applies the policy, masked columns unread
+	}
+	rows, done, ran, err := e.SQLite(ctx, refs, q, guard.SQLitePolicy(refs[0], parsed))
+	if !ran || err != nil {
+		return nil, ran, err
+	}
+	defer done()
+	v, err := s.collect(rows, n, refs...)
+	return v, true, err
+}
+
+// withSQLite gives SQLite's own error first, then DuckDB's, when a query ran in both and failed in both:
+// the SQLite one is usually the one to fix for SQL copied from a SQLite code base.
+func withSQLite(err error, ran bool, liteErr error) error {
+	if err == nil || !ran || liteErr == nil {
+		return err
+	}
+	return fmt.Errorf("as SQLite SQL: %v\nas DuckDB SQL: %w", liteErr, err)
 }
 
 func argString(args map[string]any, k string) string {
@@ -842,7 +916,11 @@ func (s *Server) trail(sess *clientSession, name string, args map[string]any, al
 		if src := argString(args, "source"); src != "" {
 			e.Sources = []string{src}
 		} else {
-			for _, r := range engine.Referenced(e.SQL, all) {
+			refs := engine.Referenced(e.SQL, all)
+			if len(refs) == 0 {
+				refs = engine.SoleSQLite(all)
+			}
+			for _, r := range refs {
 				e.Sources = append(e.Sources, r.Name)
 			}
 		}

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -416,7 +417,11 @@ func attachFor(ctx context.Context, rf runFlags, query string) (*engine.Engine, 
 			return nil, nil, fail(exitError, "%v", err)
 		}
 	}
-	if err := guard.Local(ctx, e.TablesIn, query, srcs); err != nil {
+	parse := e.TablesIn
+	if len(srcs) == 1 && srcs[0].Kind == config.KindSQLite {
+		parse = e.TablesInSQLite
+	}
+	if err := guard.Local(ctx, parse, query, srcs); err != nil {
 		e.Close()
 		return nil, nil, fail(exitError, "%v", err)
 	}
@@ -629,19 +634,41 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		}
 	}
 	trail.Sources = referencedNames(query)
-	e, srcs, err := attachFor(ctx, rf, query)
-	if err != nil {
-		return err
+	lite, done, ran, liteErr := sqliteFirst(ctx, rf, query)
+	if !ran && liteErr != nil {
+		return fail(exitError, "%v", liteErr)
 	}
-	defer e.Close()
-	if err := e.CheckSelect(ctx, query); err != nil {
-		return fail(exitError, "%v", err)
+	var rows output.Rows
+	var srcs []config.Entry
+	if ran && liteErr == nil {
+		defer done()
+		rows = lite
+		all, _ := config.LoadAll()
+		if srcs = engine.Referenced(query, all); len(srcs) == 0 {
+			srcs = engine.SoleSQLite(all)
+			trail.Sources = []string{srcs[0].Name}
+		}
+	} else {
+		e, s, err := attachFor(ctx, rf, query)
+		if err != nil {
+			return err
+		}
+		defer e.Close()
+		srcs = s
+		also := ""
+		if ran {
+			also = fmt.Sprintf("as SQLite SQL: %v\nas DuckDB SQL: ", liteErr)
+		}
+		if err := e.CheckSelect(ctx, query); err != nil {
+			return fail(exitError, "%s%v", also, err)
+		}
+		r, err := e.DB().QueryContext(ctx, query)
+		if err != nil {
+			return fail(exitError, "%s%v", also, err)
+		}
+		defer r.Close()
+		rows = r
 	}
-	rows, err := e.DB().QueryContext(ctx, query)
-	if err != nil {
-		return fail(exitError, "%v", err)
-	}
-	defer rows.Close()
 	opts = policyOptions(opts, srcs...)
 	res, err := output.Print(w, rows, opts)
 	if err != nil {
@@ -653,6 +680,35 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "stopped at %d rows (--max-rows); use fons pull to save everything\n", res.Rows)
 	}
 	return nil
+}
+
+// sqliteFirst runs a query that reads one SQLite source in SQLite itself (engine.SQLite).
+// ran false with no error: the query does not qualify, use DuckDB.
+func sqliteFirst(ctx context.Context, rf runFlags, query string) (*sql.Rows, func(), bool, error) {
+	all, err := config.LoadAll()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	srcs := engine.Referenced(query, all)
+	if len(srcs) == 0 {
+		srcs = engine.SoleSQLite(all) // SQL pasted from the app's code names its tables bare
+	}
+	if len(srcs) != 1 || srcs[0].Kind != config.KindSQLite {
+		return nil, nil, false, nil
+	}
+	e, err := open(ctx, rf)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer e.Close()
+	parsed := true
+	if err := guard.LocalMask(ctx, e.TablesInSQLite, query, srcs); err != nil {
+		if !errors.Is(err, guard.ErrUnreadable) {
+			return nil, nil, false, err
+		}
+		parsed = false
+	}
+	return e.SQLite(ctx, srcs, query, guard.SQLitePolicy(srcs[0], parsed))
 }
 
 func cmdPull(ctx context.Context, args []string, w io.Writer) error {
