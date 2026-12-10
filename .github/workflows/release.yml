@@ -110,3 +110,12 @@ jobs:
           git add Formula/fons.rb
           git commit -m "Homebrew formula for fons ${GITHUB_REF_NAME}"
           git push origin HEAD:main
+
+  registry:
+    needs: release
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/registry.yml
+    with:
+      version: ${{ github.ref_name }}
