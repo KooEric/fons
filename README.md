@@ -158,7 +158,7 @@ Neither includes the fons binary, so install fons first and check that `fons ver
 /plugin install fons@fons        # or fons-mcp@fons
 ```
 
-What the plugin adds and where data goes: [plugins/fons](plugins/fons/README.md).
+Where data goes with the plugin: [plugins/fons](plugins/fons/README.md#where-data-goes).
 
 Each release also ships `fons_<version>_<os>_<arch>.mcpb` bundles and a `server.json` for the
 [MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.KooEric/fons`).
