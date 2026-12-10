@@ -644,7 +644,10 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		defer done()
 		rows = lite
 		all, _ := config.LoadAll()
-		srcs = engine.Referenced(query, all)
+		if srcs = engine.Referenced(query, all); len(srcs) == 0 {
+			srcs = engine.SoleSQLite(all)
+			trail.Sources = []string{srcs[0].Name}
+		}
 	} else {
 		e, s, err := attachFor(ctx, rf, query)
 		if err != nil {
@@ -654,14 +657,14 @@ func cmdSQL(ctx context.Context, args []string, w, stderr io.Writer) error {
 		srcs = s
 		also := ""
 		if ran {
-			also = fmt.Sprintf("\n(as SQLite SQL: %v)", liteErr)
+			also = fmt.Sprintf("as SQLite SQL: %v\nas DuckDB SQL: ", liteErr)
 		}
 		if err := e.CheckSelect(ctx, query); err != nil {
-			return fail(exitError, "%v%s", err, also)
+			return fail(exitError, "%s%v", also, err)
 		}
 		r, err := e.DB().QueryContext(ctx, query)
 		if err != nil {
-			return fail(exitError, "%v%s", err, also)
+			return fail(exitError, "%s%v", also, err)
 		}
 		defer r.Close()
 		rows = r
@@ -687,6 +690,9 @@ func sqliteFirst(ctx context.Context, rf runFlags, query string) (*sql.Rows, fun
 		return nil, nil, false, err
 	}
 	srcs := engine.Referenced(query, all)
+	if len(srcs) == 0 {
+		srcs = engine.SoleSQLite(all) // SQL pasted from the app's code names its tables bare
+	}
 	if len(srcs) != 1 || srcs[0].Kind != config.KindSQLite {
 		return nil, nil, false, nil
 	}

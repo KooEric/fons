@@ -156,6 +156,9 @@ func (s *Server) handle(ctx context.Context, sess *clientSession, req request) (
 		if s.hasRemote(sess) {
 			instructions += " " + remoteInstructions
 		}
+		if s.hasSQLite(sess) {
+			instructions += " " + sqliteInstructions
+		}
 		if c := s.opt.Context; c != nil && c.Text != "" {
 			instructions += "\n\n" + c.Text
 		}
@@ -225,7 +228,7 @@ func tools() []map[string]any {
 			"inputSchema": obj(map[string]any{"table": str("")}, "table"), "annotations": ro},
 		{"name": "peek", "description": "Sample rows, sensitive columns masked.",
 			"inputSchema": obj(map[string]any{"table": str(""), "rows": num("Default 5, at most 50.")}, "table"), "annotations": ro},
-		{"name": "query", "description": "Run one read-only SELECT; rows come back capped. Local sources: DuckDB SQL (one SQLite source: SQLite SQL also works), tables named <source>.<schema>.<table>, no source argument. " +
+		{"name": "query", "description": "Run one read-only SELECT; rows come back capped. Local sources: DuckDB SQL, tables named <source>.<schema>.<table>, no source argument. " +
 			"Remote sources (redshift, trino, presto, snowflake, spark): pass source, write that engine's SQL.",
 			"inputSchema": obj(map[string]any{"sql": str(""), "source": str("Only for a remote source; omit it for local ones."),
 				"max_rows": num("Default 200.")}, "sql"), "annotations": ro},
@@ -238,6 +241,27 @@ const baseInstructions = "Read-only SQL over the user's sources. Use few calls a
 // remoteInstructions is added only when a remote source is registered.
 const remoteInstructions = "For a Redshift, Trino, Presto, Snowflake or Spark source pass source=<name> to query and " +
 	"write that engine's SQL with schema.table names (Hive tables are reached through Trino or Presto)."
+
+// sqliteInstructions is added when a SQLite source is registered.
+const sqliteInstructions = "A SQLite source runs SQLite SQL first (date('now', '-7 days'), julianday; the app's own SQL as written); DuckDB SQL works too."
+
+// hasSQLite tells whether the session can reach a SQLite source.
+func (s *Server) hasSQLite(sess *clientSession) bool {
+	load := config.LoadAll
+	if s.opt.GlobalOnly {
+		load = config.LoadGlobal
+	}
+	every, err := load()
+	if err != nil {
+		return false
+	}
+	for _, e := range sess.id.Filter(every) {
+		if e.Kind == config.KindSQLite {
+			return true
+		}
+	}
+	return false
+}
 
 // hasRemote tells whether the session can reach a source that runs queries itself.
 func (s *Server) hasRemote(sess *clientSession) bool {
@@ -781,7 +805,7 @@ func (s *Server) query(ctx context.Context, all []config.Entry, q, source string
 	}
 	refs := engine.Referenced(q, all)
 	if len(refs) == 0 {
-		refs = soleSQLite(all) // SQL pasted from the app's code names its tables bare
+		refs = engine.SoleSQLite(all) // SQL pasted from the app's code names its tables bare
 	}
 	for _, r := range refs {
 		if config.IsRemote(r.Kind) {
@@ -840,28 +864,13 @@ func (s *Server) sqlite(ctx context.Context, q string, n int, refs []config.Entr
 	return v, true, err
 }
 
-// soleSQLite is the only local source when it is a SQLite file, so a query that names no
-// source (FROM users, as in the app's own code) can run in it. SQLite's authorizer keeps
-// it to that file's tables and the policy.
-func soleSQLite(all []config.Entry) []config.Entry {
-	var local []config.Entry
-	for _, e := range all {
-		if !config.IsRemote(e.Kind) {
-			local = append(local, e)
-		}
-	}
-	if len(local) == 1 && local[0].Kind == config.KindSQLite {
-		return local
-	}
-	return nil
-}
-
-// withSQLite adds SQLite's own error to DuckDB's when a query ran in both and failed in both.
+// withSQLite gives SQLite's own error first, then DuckDB's, when a query ran in both and failed in both:
+// the SQLite one is usually the one to fix for SQL copied from a SQLite code base.
 func withSQLite(err error, ran bool, liteErr error) error {
 	if err == nil || !ran || liteErr == nil {
 		return err
 	}
-	return fmt.Errorf("%w\n(as SQLite SQL: %v)", err, liteErr)
+	return fmt.Errorf("as SQLite SQL: %v\nas DuckDB SQL: %w", liteErr, err)
 }
 
 func argString(args map[string]any, k string) string {
@@ -907,7 +916,11 @@ func (s *Server) trail(sess *clientSession, name string, args map[string]any, al
 		if src := argString(args, "source"); src != "" {
 			e.Sources = []string{src}
 		} else {
-			for _, r := range engine.Referenced(e.SQL, all) {
+			refs := engine.Referenced(e.SQL, all)
+			if len(refs) == 0 {
+				refs = engine.SoleSQLite(all)
+			}
+			for _, r := range refs {
 				e.Sources = append(e.Sources, r.Name)
 			}
 		}

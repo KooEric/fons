@@ -117,6 +117,22 @@ func (e *Engine) SQLite(ctx context.Context, srcs []config.Entry, q string, pol 
 	return rows, func() { rows.Close(); closeAll() }, true, nil
 }
 
+// SoleSQLite is the only local source when it is a SQLite file, so a query that names no
+// source (FROM users, as in the app's own code) can run in it. SQLite's authorizer keeps
+// it to that file's tables and the policy (see SQLite).
+func SoleSQLite(all []config.Entry) []config.Entry {
+	var local []config.Entry
+	for _, e := range all {
+		if !config.IsRemote(e.Kind) {
+			local = append(local, e)
+		}
+	}
+	if len(local) == 1 && local[0].Kind == config.KindSQLite {
+		return local
+	}
+	return nil
+}
+
 // SQLiteTables lists the tables and views of a SQLite source as main.<name>, read by
 // SQLite itself, so a view that only SQLite can read does not hide the rest.
 func SQLiteTables(ctx context.Context, src config.Entry) ([]string, error) {

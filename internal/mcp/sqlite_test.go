@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,12 +66,20 @@ func TestSQLiteNative(t *testing.T) {
 func TestSQLiteSoleSource(t *testing.T) {
 	sqliteSource(t, true)
 	r := session(t, New(Options{Format: "json"}),
+		`{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"t","version":"1"}}}`,
+		call(4, "query", map[string]any{"sql": "select count(*) from users where created_at >= DATE '2026-01-01' - INTERVAL 7 DAY and created_at < date('now')"}),
 		call(1, "query", map[string]any{"sql": "select count(*) as n from users where created_at >= date('2026-01-10', '-7 days')"}),
 		call(2, "query", map[string]any{"sql": "select token from push_tokens"}),
 		call(3, "query", map[string]any{"sql": "select u.id from users u join push_tokens p on p.user_id = u.id"}),
 	)
 	if got, isErr := text(t, r[1]); isErr || !strings.Contains(strings.ReplaceAll(got, " ", ""), `"rows":[[2]]`) {
 		t.Errorf("bare names: %v %s", isErr, got)
+	}
+	if res, _ := r[9]["result"].(map[string]any); !strings.Contains(fmt.Sprint(res["instructions"]), "SQLite source runs SQLite SQL") {
+		t.Errorf("instructions: %v", res["instructions"])
+	}
+	if got, isErr := text(t, r[4]); !isErr || !strings.HasPrefix(got, "as SQLite SQL:") || !strings.Contains(got, "as DuckDB SQL:") {
+		t.Errorf("both errors, SQLite's first: %v %s", isErr, got)
 	}
 	for _, id := range []float64{2, 3} {
 		if got, isErr := text(t, r[id]); !isErr || strings.Contains(got, "tok-secret") {

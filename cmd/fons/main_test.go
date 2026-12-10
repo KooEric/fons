@@ -411,7 +411,15 @@ func TestSQLiteSource(t *testing.T) {
 	if out := f.ok("sql", "select 7/2 as x from app.main.users limit 1", "--format", "csv"); !strings.Contains(out, "\n3\n") {
 		t.Errorf("SQLite division: %q", out)
 	}
+	// the only local source: SQL pasted from the app's code, with bare names
+	if out := f.ok("sql", "select count(*) as n from users where created_at >= date('2026-01-08', '-1 days')", "--format", "csv"); !strings.Contains(out, "\n1\n") {
+		t.Errorf("bare names: %q", out)
+	}
+	if code, _, errs := f.run("sql", "select count(*) from app.users where created_at >= DATE '2026-01-01' - INTERVAL 7 DAY and created_at < date('now')"); code == 0 || !strings.HasPrefix(strings.TrimPrefix(errs, "fons: "), "as SQLite SQL:") {
+		t.Errorf("both errors, SQLite's first: %d %s", code, errs)
+	}
 	for _, q := range []string{
+		"select token from push_tokens",
 		"select token from app.push_tokens",
 		"select count(*) from app.users where exists (select 1 from push_tokens) limit 0, 1",
 		"select provider_id from app.users limit 0, 1",
