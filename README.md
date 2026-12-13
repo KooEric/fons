@@ -1,8 +1,8 @@
-<a href="https://kooeric.github.io/"><img src="docs/assets/kooeric.svg" width="168" alt="KooEric Tools"></a>
+<a href="https://kooeric.github.io/"><img src="docs/assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
 [Install](https://kooeric.github.io/#install) · [Demo](https://kooeric.github.io/#demo) · [Guide](https://kooeric.github.io/projects/fons/)
 
-<img src="docs/assets/fons-icon.svg" width="72" height="72" alt="fons icon">
+<img src="docs/assets/meerkatia.webp" width="128" height="128" alt="Meerkatia · Aqueduct · Water engineer">
 
 # fons
 
