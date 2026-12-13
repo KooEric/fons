@@ -25,8 +25,9 @@ fons add demo_plans ./plans.csv --project
 fons sql "select plan, count(*) as users from demo_plans group by plan order by plan" --format csv
 ```
 
-결과는 `free,2`와 `paid,1`입니다. 같은 폴더에서 “demo_plans의 요금제별 인원은?”이라고 물어보세요.
-Codex에서는 `$skill-installer install https://github.com/KooEric/fons/tree/main/plugins/fons/skills/fons`로 설치 후 재시작하세요.
+결과는 `free,2`와 `paid,1`입니다. 에이전트에 fons 스킬을 설치하면 같은 폴더에서 “demo_plans의 요금제별 인원은?”이라고 물어볼 수 있습니다.
+Claude Code에서는 `/plugin marketplace add KooEric/fons`, `/plugin install fons@fons` 두 줄로 설치합니다.
+Codex에서는 `$skill-installer install https://github.com/KooEric/fons/tree/main/plugins/fons/skills/fons`로 설치 후 재시작하세요. 두 에이전트가 같은 스킬 파일(`plugins/fons/skills/fons`)을 씁니다.
 
 ## 실제 데이터 연결
 
