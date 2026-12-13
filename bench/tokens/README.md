@@ -163,7 +163,7 @@ cluster is not modelled: both arms would pay it per call, and fons makes fewer c
 `questions_repo.json` asks 6 questions in business terms ("net revenue", "active customers")
 whose answers depend on the SQL models in `repo/`. The direct arm gets a copy of `repo/` as
 its working folder; `fons-arche` gets `repo-fons-context.json`, written by
-`arche.py repo --fons` (KooEric/arche#52); `fons-after` gets neither.
+`arche.py repo --fons` (Meerkatia/arche#52); `fons-after` gets neither.
 Run: `--questions questions_repo.json --repo repo --arms direct,fons-after,fons-arche`.
 
 | arm | correct | median input | median output | median turns | cost |
@@ -184,7 +184,7 @@ in `repo/` (filter widened, date moved, margin formula, a no-op refactor, filter
 asks what the change does to the model's result: row counts, or the change in a total and
 the number of rows whose value changed. Gold values are computed in SQLite outside the
 agent's reach. The direct arm has Bash with `sqlite3` and `git`. The libra arm has Bash
-limited to `libra`, `git` and `cat`; `libra diff` (de-libra, KooEric/de-arsenal#130) runs the
+limited to `libra`, `git` and `cat`; `libra diff` (de-libra, Meerkatia/de-arsenal#130) runs the
 old and new model inside the fons source and returns aggregates only, with the changed line
 from arche runs of both commits (made once per question). Data: `make_duckdb.py` copies the
 SQLite file for libra.
