@@ -29,8 +29,16 @@ fons add demo_plans ./plans.csv --project
 fons sql "select plan, count(*) as users from demo_plans group by plan order by plan" --format csv
 ```
 
-결과는 `free,2`와 `paid,1`입니다. 같은 폴더에서 “demo_plans의 요금제별 인원은?”이라고 물어보세요.
-Codex 사용자는 fons CLI 설치 후 터미널에서 실행하고 새 세션을 여세요.
+결과는 `free,2`와 `paid,1`입니다. 에이전트에 fons 스킬을 설치하면 같은 폴더에서 “demo_plans의 요금제별 인원은?”이라고 물어볼 수 있습니다. 두 에이전트가 같은 스킬을 씁니다.
+
+Claude Code에서는 대화창에 입력하세요.
+
+```text
+/plugin marketplace add Meerkatia/skills
+/plugin install fons@meerkatia
+```
+
+Codex에서는 터미널에서 실행하고 새 세션을 여세요.
 
 ```sh
 codex plugin marketplace add Meerkatia/skills
