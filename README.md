@@ -8,6 +8,22 @@ fons registers a data source once and lets you query it, and join it with any ot
 in one line of SQL. It is a single Go binary with DuckDB inside. There is no server and no
 daemon: each command starts, answers and exits.
 
+[Install](#install) · [Claude Code](#claude-code-plugin-two-lines) · [Codex](#codex) · [한국어](README.ko.md)
+
+[Install fons](#install) first. Try this in a Linux or macOS terminal without a database account.
+
+```bash
+demo_dir=$(mktemp -d) && cd "$demo_dir" || exit 1
+printf 'id,plan\n1,free\n2,paid\n3,free\n' > plans.csv
+fons add demo_plans ./plans.csv --project
+fons sql "select plan, count(*) as users from demo_plans group by plan order by plan" --format csv
+```
+
+Expect `free,2` and `paid,1`. The source is scoped to this temporary directory.
+Open your agent here and ask “How many users are on each plan in demo_plans?”
+
+### Connect your own data
+
 ```bash
 fons add users ./exports/users.csv
 fons add shop  'postgres://app:${SHOP_PG_PASSWORD}@db.internal/shop'
@@ -34,13 +50,7 @@ fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id
 
 ## Install
 
-Build from source for now (needs Go 1.27+, or any recent Go that downloads it automatically, and a C compiler, since DuckDB is linked in):
-
-```bash
-go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
-```
-
-Or a prebuilt binary from the releases (Linux and macOS, amd64 and arm64):
+Install a prebuilt binary from the releases (Linux and macOS, amd64 and arm64):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh   # checks SHA-256
@@ -48,6 +58,30 @@ curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh  
 brew tap KooEric/fons https://github.com/KooEric/fons
 brew install KooEric/fons/fons
 ```
+
+Run `fons version`. If the installer printed a PATH reminder, run
+`export PATH="$HOME/.local/bin:$PATH"` and restart your agent with that PATH.
+
+<details>
+<summary>Build from a source checkout</summary>
+
+Requires Go 1.27+, or any recent Go that downloads it automatically, and a C compiler, since DuckDB is linked in:
+
+```bash
+go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
+```
+
+</details>
+
+### Codex
+
+Install the binary first. Paste this into Codex, then restart it:
+
+```text
+$skill-installer install https://github.com/KooEric/fons/tree/main/plugins/fons/skills/fons
+```
+
+Check `fons ls` in the project directory. If empty, try the [sample CSV](#fons).
 
 ### Claude Code plugin: two lines
 
