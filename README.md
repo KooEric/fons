@@ -1,6 +1,6 @@
-<a href="https://kooeric.github.io/meerkatia/"><img src="docs/assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
+<a href="https://meerkatia.github.io/"><img src="docs/assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
-[Install](https://kooeric.github.io/meerkatia/#install) · [Demo](https://kooeric.github.io/meerkatia/#demo) · [Guide](https://kooeric.github.io/projects/fons/)
+[Install](https://meerkatia.github.io/#install) · [Demo](https://meerkatia.github.io/#demo) · [Guide](https://meerkatia.github.io/projects/fons/)
 
 <img src="docs/assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · Aqueduct · Water engineer">
 

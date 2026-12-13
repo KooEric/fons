@@ -1,6 +1,6 @@
-<a href="https://kooeric.github.io/ko/meerkatia/"><img src="docs/assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
+<a href="https://meerkatia.github.io/ko/"><img src="docs/assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
-[설치](https://kooeric.github.io/ko/meerkatia/#install) · [통합 데모](https://kooeric.github.io/ko/meerkatia/#demo) · [사용 가이드](https://kooeric.github.io/ko/projects/fons/)
+[설치](https://meerkatia.github.io/ko/#install) · [통합 데모](https://meerkatia.github.io/ko/#demo) · [사용 가이드](https://meerkatia.github.io/ko/projects/fons/)
 
 <img src="docs/assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · 수도교 · 수도교 기술자">
 
