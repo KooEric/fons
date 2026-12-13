@@ -7,7 +7,7 @@ description: Look at and query the person's registered data sources (CSV/Parquet
 
 The fons MCP server exposes the sources in the person's `sources.yaml`, read-only.
 
-The `fons` binary must be installed and on PATH (`brew install KooEric/fons/fons` or the
+The `fons` binary must be installed and on PATH (`brew install Meerkatia/fons/fons` or the
 install section of the fons README). If the fons tools are missing, tell the person that
 this plugin needs the fons binary on PATH; do not install it yourself.
 

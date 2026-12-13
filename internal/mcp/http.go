@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KooEric/fons/internal/auth"
+	"github.com/Meerkatia/fons/internal/auth"
 )
 
 // HTTP serves the same tools over MCP's Streamable HTTP transport at /mcp:

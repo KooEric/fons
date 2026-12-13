@@ -30,7 +30,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KooEric/fons/internal/sqltext"
+	"github.com/Meerkatia/fons/internal/sqltext"
 )
 
 // Request is what fons sends.
@@ -221,7 +221,7 @@ func Find(kind string) (string, error) {
 	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
-	return "", fmt.Errorf("the %s kind needs the %s plugin next to fons or on PATH; release archives and Homebrew include it, or run: go install github.com/KooEric/fons/cmd/%s@latest", kind, name, name)
+	return "", fmt.Errorf("the %s kind needs the %s plugin next to fons or on PATH; release archives and Homebrew include it, or run: go install github.com/Meerkatia/fons/cmd/%s@latest", kind, name, name)
 }
 
 // Stream is a running plugin query, read like *sql.Rows.

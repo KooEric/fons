@@ -28,9 +28,9 @@ cat > "$work/manifest.json" <<JSON
   "description": "Read-only SQL over the data sources you registered with fons: files, Postgres, MySQL, SQLite, DuckDB, Redshift, Trino, Presto, Snowflake and Spark.",
   "long_description": "fons gives an agent five read-only tools (list_sources, list_tables, describe, peek, query) over the sources in your fons sources.yaml. Only one read-only statement runs per call, sensitive-looking columns are masked, results are capped and secrets never appear in replies. Register sources first with the fons CLI (fons add).",
   "author": {"name": "KooEric", "url": "https://github.com/KooEric"},
-  "repository": {"type": "git", "url": "https://github.com/KooEric/fons"},
-  "homepage": "https://github.com/KooEric/fons",
-  "documentation": "https://github.com/KooEric/fons/blob/main/docs/mcp.md",
+  "repository": {"type": "git", "url": "https://github.com/Meerkatia/fons"},
+  "homepage": "https://github.com/Meerkatia/fons",
+  "documentation": "https://github.com/Meerkatia/fons/blob/main/docs/mcp.md",
   "license": "Apache-2.0",
   "keywords": ["sql", "duckdb", "postgres", "redshift", "trino", "hive", "snowflake", "spark", "data"],
   "server": {

@@ -4,7 +4,7 @@
 #   scripts/server-json.sh 0.1.0 dist/checksums.txt > server.json
 set -eu
 version="$1" sums="$2"
-url="https://github.com/KooEric/fons/releases/download/v$version"
+url="https://github.com/Meerkatia/fons/releases/download/v$version"
 # The registry refuses a description over 100 characters.
 description="Read-only SQL over files, Postgres, MySQL, Redshift, Trino, Snowflake and Spark, from one binary."
 [ "${#description}" -le 100 ] || { echo "description is ${#description} characters, the registry allows 100" >&2; exit 1; }
@@ -17,11 +17,11 @@ pkg() {
 cat <<JSON
 {
   "\$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.KooEric/fons",
+  "name": "io.github.Meerkatia/fons",
   "title": "fons",
   "description": "$description",
-  "websiteUrl": "https://kooeric.github.io/projects/fons/",
-  "repository": {"url": "https://github.com/KooEric/fons", "source": "github"},
+  "websiteUrl": "https://meerkatia.github.io/projects/fons/",
+  "repository": {"url": "https://github.com/Meerkatia/fons", "source": "github"},
   "version": "$version",
   "packages": [
 $(pkg darwin_arm64),

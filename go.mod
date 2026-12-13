@@ -1,4 +1,4 @@
-module github.com/KooEric/fons
+module github.com/Meerkatia/fons
 
 go 1.27
 

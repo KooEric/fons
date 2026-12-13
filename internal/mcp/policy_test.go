@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KooEric/fons/internal/audit"
-	"github.com/KooEric/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/audit"
+	"github.com/Meerkatia/fons/internal/config"
 )
 
 // policySetup registers a DuckDB file with two schemas, under a policy.

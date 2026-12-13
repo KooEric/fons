@@ -1,7 +1,7 @@
 # sources.yaml, version 1
 
 `sources.yaml` names every data source fons can use. It is a public format: other tools,
-starting with [de-arsenal](https://github.com/KooEric/de-arsenal), read the same file so a
+starting with [de-arsenal](https://github.com/Meerkatia/de-arsenal), read the same file so a
 source added once works everywhere. The JSON Schema is [schema/sources.schema.json](../schema/sources.schema.json).
 
 ```yaml

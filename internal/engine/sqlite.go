@@ -13,8 +13,8 @@ import (
 
 	sqlite3 "github.com/mattn/go-sqlite3" // SQLite itself, for SQL written for SQLite or Cloudflare D1
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/sqltext"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/sqltext"
 )
 
 // SQLitePolicy is what a source's policy asks of a query that runs in SQLite itself.

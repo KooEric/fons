@@ -99,7 +99,7 @@ jobs:
               --generate-notes
           fi
       # The Homebrew formula lives in this repository (Formula/fons.rb), so no separate tap
-      # repository or token is needed: brew tap KooEric/fons https://github.com/KooEric/fons
+      # repository or token is needed: brew tap Meerkatia/fons https://github.com/Meerkatia/fons
       - name: update the Homebrew formula on main
         working-directory: src
         run: |

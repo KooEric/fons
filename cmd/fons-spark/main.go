@@ -14,7 +14,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/spark-connect-go/v40/spark/sql"
 
-	"github.com/KooEric/fons/internal/plugin"
+	"github.com/Meerkatia/fons/internal/plugin"
 )
 
 var version = "dev"

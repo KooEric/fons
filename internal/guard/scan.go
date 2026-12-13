@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/remote"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/remote"
 )
 
 // Runner runs SQL fons wrote itself inside a remote source (remote.Conn).

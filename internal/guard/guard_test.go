@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/engine"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/engine"
 )
 
 func src(name, kind string, p *config.Policy) config.Entry {
