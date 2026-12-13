@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/KooEric/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/config"
 )
 
 // Table names one table inside a remote source.

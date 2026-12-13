@@ -18,13 +18,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KooEric/fons/internal/audit"
-	"github.com/KooEric/fons/internal/auth"
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/engine"
-	"github.com/KooEric/fons/internal/guard"
-	"github.com/KooEric/fons/internal/output"
-	"github.com/KooEric/fons/internal/remote"
+	"github.com/Meerkatia/fons/internal/audit"
+	"github.com/Meerkatia/fons/internal/auth"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/engine"
+	"github.com/Meerkatia/fons/internal/guard"
+	"github.com/Meerkatia/fons/internal/output"
+	"github.com/Meerkatia/fons/internal/remote"
 )
 
 // Protocol versions this server speaks; the first is preferred.

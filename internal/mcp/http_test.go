@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KooEric/fons/internal/auth"
-	"github.com/KooEric/fons/internal/authtest"
-	"github.com/KooEric/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/auth"
+	"github.com/Meerkatia/fons/internal/authtest"
+	"github.com/Meerkatia/fons/internal/config"
 )
 
 type httpClient struct {

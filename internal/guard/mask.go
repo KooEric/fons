@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/engine"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/engine"
 )
 
 // checkMasked keeps a policy's masked columns masked. Results are masked by column name,

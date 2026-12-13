@@ -1,9 +1,9 @@
 #!/bin/sh
 # Install the latest fons release into ~/.local/bin (or $FONS_INSTALL_DIR).
-#   curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Meerkatia/fons/main/install.sh | sh
 set -eu
 
-repo="KooEric/fons"
+repo="Meerkatia/fons"
 dir="${FONS_INSTALL_DIR:-$HOME/.local/bin}"
 
 case "$(uname -s)" in

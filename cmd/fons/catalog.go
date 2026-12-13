@@ -10,10 +10,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/engine"
-	"github.com/KooEric/fons/internal/guard"
-	"github.com/KooEric/fons/internal/remote"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/engine"
+	"github.com/Meerkatia/fons/internal/guard"
+	"github.com/Meerkatia/fons/internal/remote"
 )
 
 // catalogDoc is what fons catalog --json prints: which tables each source holds, so other

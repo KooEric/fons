@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/guard"
-	"github.com/KooEric/fons/internal/output"
-	"github.com/KooEric/fons/internal/remote"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/guard"
+	"github.com/Meerkatia/fons/internal/output"
+	"github.com/Meerkatia/fons/internal/remote"
 )
 
 // remoteSource finds the source named by --on. A local source comes back with an empty

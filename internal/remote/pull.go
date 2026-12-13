@@ -12,8 +12,8 @@ import (
 
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
-	"github.com/KooEric/fons/internal/engine"
-	"github.com/KooEric/fons/internal/plugin"
+	"github.com/Meerkatia/fons/internal/engine"
+	"github.com/Meerkatia/fons/internal/plugin"
 )
 
 // column says how one result column is staged in DuckDB and written to the file.

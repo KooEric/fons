@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/remote"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/remote"
 )
 
 // TestLiveScan asks real servers for plans; it runs where CI starts them (see the remote

@@ -2,11 +2,11 @@
 # Print the Homebrew formula for one fons release, from the release's checksums.txt.
 #   scripts/brew-formula.sh 0.1.0 dist/checksums.txt > Formula/fons.rb
 # The release workflow commits it to this repository, which doubles as the tap:
-#   brew tap KooEric/fons https://github.com/KooEric/fons && brew install KooEric/fons/fons
+#   brew tap Meerkatia/fons https://github.com/Meerkatia/fons && brew install Meerkatia/fons/fons
 set -eu
 version="$1"
 sums="$2"
-url="https://github.com/KooEric/fons/releases/download/v$version"
+url="https://github.com/Meerkatia/fons/releases/download/v$version"
 
 sha() {
   sha="$(grep " fons_${version}_$1.tar.gz\$" "$sums" | cut -d' ' -f1)"
@@ -17,7 +17,7 @@ sha() {
 cat <<RUBY
 class Fons < Formula
   desc "Query anything, from one binary: files, Postgres, MySQL, Redshift, Trino and more"
-  homepage "https://github.com/KooEric/fons"
+  homepage "https://github.com/Meerkatia/fons"
   version "$version"
   license "Apache-2.0"
 

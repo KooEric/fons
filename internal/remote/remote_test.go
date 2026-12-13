@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KooEric/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/config"
 )
 
 func entry(kind, url string) config.Entry {

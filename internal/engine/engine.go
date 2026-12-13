@@ -11,8 +11,8 @@ import (
 
 	duckdb "github.com/duckdb/duckdb-go/v2"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/sqltext"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/sqltext"
 )
 
 // Options bound what one command may use.

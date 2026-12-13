@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/KooEric/fons/schema/sources.schema.json",
+  "$id": "https://github.com/Meerkatia/fons/schema/sources.schema.json",
   "title": "fons sources.yaml, version 1",
   "type": "object",
   "required": [

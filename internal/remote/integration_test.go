@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/engine"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/engine"
 )
 
 // Live tests run only when a server is given, as CI does with containers:
