@@ -11,14 +11,14 @@ permissions:
 jobs:
   # The Claude plugin directory re-reviews any text change in plugins/fons, and its automated
   # check refuses changed text with links, web addresses, install or shell commands. Keep the
-  # folder identical to the directory-approved version; change these hashes only together
-  # with a deliberate resubmission.
+  # folder identical to the version submitted to the directory; change these hashes only
+  # together with a deliberate new directory version.
   directory-plugin:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: plugins/fons matches the directory-approved files
+      - name: plugins/fons matches the directory-submitted files
         run: |
           sha256sum -c scripts/directory-plugin.sha256
           extra=$(comm -13 <(cut -d' ' -f3 scripts/directory-plugin.sha256 | sort) <(find plugins/fons -type f | sort))
