@@ -6,7 +6,7 @@
 
 # fons
 
-**Query anything, from one binary.**
+### Query anything. From one binary.
 
 fons registers a data source once and lets you query it, and join it with any other source,
 in one line of SQL. It is a single Go binary with DuckDB inside. There is no server and no
