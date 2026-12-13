@@ -92,8 +92,8 @@ Check `fons ls` in the project directory. If empty, try the [sample CSV](#fons).
 With fons installed, add it to Claude Code:
 
 ```text
-/plugin marketplace add Meerkatia/fons
-/plugin install fons@fons
+/plugin marketplace add Meerkatia/skills
+/plugin install fons@meerkatia
 ```
 
 Claude then runs the fons commands in the shell, read-only. `fons-mcp@fons` installs the MCP
@@ -204,8 +204,10 @@ in the shell, with the same masking, policy and audit record.
 Neither includes the fons binary, so install fons first and check that `fons version` runs:
 
 ```
-/plugin marketplace add Meerkatia/fons
-/plugin install fons@fons        # or fons-mcp@fons
+/plugin marketplace add Meerkatia/skills
+/plugin install fons@meerkatia
+# or /plugin marketplace add Meerkatia/fons
+# /plugin install fons-mcp@fons
 ```
 
 Where data goes with the plugin: [plugins/fons](plugins/fons/README.md#where-data-goes).
