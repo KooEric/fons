@@ -430,3 +430,13 @@ func TestSQLiteSource(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstProjectQuery(t *testing.T) {
+	f := newFons(t)
+	f.write("plans.csv", "id,plan\n1,free\n2,paid\n3,free\n")
+	f.ok("add", "demo_plans", "./plans.csv", "--project")
+	query := "select plan, count(*) as users from demo_plans group by plan order by plan"
+	if got := f.ok("sql", query, "--format", "csv"); strings.TrimSpace(got) != "plan,users\nfree,2\npaid,1" {
+		t.Fatalf("unexpected sample result: %q", got)
+	}
+}

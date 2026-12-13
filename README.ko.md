@@ -6,6 +6,30 @@
 
 fons는 데이터 소스를 한 번 등록하면 SQL 한 줄로 조회하고 다른 소스와 조인하게 해 주는 Go 단일 바이너리입니다. DuckDB가 안에 들어 있고, 서버나 데몬 없이 명령마다 실행하고 끝납니다.
 
+[설치와 첫 쿼리](#첫-쿼리) · [English](README.md)
+
+## 첫 쿼리
+
+Linux 또는 macOS에서 다음 명령을 실행하세요. 샘플은 임시 폴더에만 등록됩니다.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+fons version
+```
+
+```bash
+demo_dir=$(mktemp -d) && cd "$demo_dir" || exit 1
+printf 'id,plan\n1,free\n2,paid\n3,free\n' > plans.csv
+fons add demo_plans ./plans.csv --project
+fons sql "select plan, count(*) as users from demo_plans group by plan order by plan" --format csv
+```
+
+결과는 `free,2`와 `paid,1`입니다. 같은 폴더에서 “demo_plans의 요금제별 인원은?”이라고 물어보세요.
+Codex에서는 `$skill-installer install https://github.com/KooEric/fons/tree/main/plugins/fons/skills/fons`로 설치 후 재시작하세요.
+
+## 실제 데이터 연결
+
 ```bash
 fons add users ./exports/users.csv
 fons add shop  'postgres://app:${SHOP_PG_PASSWORD}@db.internal/shop'
