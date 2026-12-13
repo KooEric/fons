@@ -30,7 +30,12 @@ fons sql "select plan, count(*) as users from demo_plans group by plan order by 
 ```
 
 결과는 `free,2`와 `paid,1`입니다. 같은 폴더에서 “demo_plans의 요금제별 인원은?”이라고 물어보세요.
-Codex에서는 `$skill-installer install https://github.com/Meerkatia/fons/tree/main/plugins/fons/skills/fons`로 설치 후 재시작하세요.
+Codex 사용자는 fons CLI 설치 후 터미널에서 실행하고 새 세션을 여세요.
+
+```sh
+codex plugin marketplace add Meerkatia/skills
+codex plugin add fons@meerkatia
+```
 
 ## 실제 데이터 연결
 

@@ -79,10 +79,11 @@ go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
 
 ### Codex
 
-Install the binary first. Paste this into Codex, then restart it:
+Install the fons binary first. Run these commands in a terminal and start a new Codex session:
 
-```text
-$skill-installer install https://github.com/Meerkatia/fons/tree/main/plugins/fons/skills/fons
+```sh
+codex plugin marketplace add Meerkatia/skills
+codex plugin add fons@meerkatia
 ```
 
 Check `fons ls` in the project directory. If empty, try the [sample CSV](#fons).
