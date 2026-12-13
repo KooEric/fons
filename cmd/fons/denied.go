@@ -1,9 +1,9 @@
 package main
 
 import (
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/guard"
-	"github.com/KooEric/fons/internal/output"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/guard"
+	"github.com/Meerkatia/fons/internal/output"
 )
 
 // allowedRows passes on the rows of a table listing, leaving out the tables the source's

@@ -214,7 +214,8 @@ Neither includes the fons binary, so install fons first and check that `fons ver
 Where data goes with the plugin: [plugins/fons](plugins/fons/README.md#where-data-goes).
 
 Each release also ships `fons_<version>_<os>_<arch>.mcpb` bundles and a `server.json` for the
-[MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.KooEric/fons`).
+[MCP Registry](https://registry.modelcontextprotocol.io) (`io.github.Meerkatia/fons`; releases up to
+0.6.0 are listed as `io.github.KooEric/fons`).
 
 Setup for Claude Desktop, Cursor and others, and the full list of limits: [docs/mcp.md](docs/mcp.md).
 

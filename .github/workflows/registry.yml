@@ -1,9 +1,9 @@
 name: registry
 
 # Publish a release's server.json to the MCP Registry (registry.modelcontextprotocol.io) as
-# io.github.KooEric/fons. The release workflow calls this after each tagged release. To
+# io.github.Meerkatia/fons. The release workflow calls this after each tagged release. To
 # publish an existing release by hand: Actions > registry > Run workflow, with its version.
-# GitHub's OIDC token proves this repository owns the io.github.KooEric namespace, so no
+# GitHub's OIDC token proves this repository owns the io.github.Meerkatia namespace, so no
 # secret is stored.
 on:
   workflow_dispatch:

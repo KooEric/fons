@@ -21,9 +21,9 @@ import (
 	"github.com/prestodb/presto-go-client/presto" // registers "presto"
 	_ "github.com/trinodb/trino-go-client/trino"  // registers "trino"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/plugin"
-	"github.com/KooEric/fons/internal/sqltext"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/plugin"
+	"github.com/Meerkatia/fons/internal/sqltext"
 )
 
 // Conn is an open connection to one remote source.

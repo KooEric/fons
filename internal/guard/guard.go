@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/engine"
-	"github.com/KooEric/fons/internal/remote"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/engine"
+	"github.com/Meerkatia/fons/internal/remote"
 )
 
 // safeFunctions are table functions that read no source: a policy never blocks them.

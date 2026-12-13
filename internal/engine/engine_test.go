@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KooEric/fons/internal/config"
-	"github.com/KooEric/fons/internal/sqltext"
+	"github.com/Meerkatia/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/sqltext"
 )
 
 func entries(names ...string) []config.Entry {

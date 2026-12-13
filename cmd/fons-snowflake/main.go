@@ -11,7 +11,7 @@ import (
 
 	_ "github.com/snowflakedb/gosnowflake/v2" // registers "snowflake"
 
-	"github.com/KooEric/fons/internal/plugin"
+	"github.com/Meerkatia/fons/internal/plugin"
 )
 
 var version = "dev"

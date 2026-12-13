@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KooEric/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/config"
 )
 
 // session sends requests through Serve and returns the replies by id.

@@ -10,7 +10,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
-	"github.com/KooEric/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/config"
 )
 
 // SQL written for SQLite or Cloudflare D1 runs in SQLite itself on a sqlite source, under

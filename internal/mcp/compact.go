@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/KooEric/fons/internal/output"
+	"github.com/Meerkatia/fons/internal/output"
 )
 
 // peekCell is the longest a cell of peek shows in compact form: a sample row is for

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/KooEric/fons/internal/config"
+	"github.com/Meerkatia/fons/internal/config"
 )
 
 // SQL copied from a SQLite or D1 code base uses julianday(); on a sqlite source it gives

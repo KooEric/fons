@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KooEric/fons/internal/authtest"
+	"github.com/Meerkatia/fons/internal/authtest"
 )
 
 func verifier(is *authtest.Issuer, aud string) *Verifier {

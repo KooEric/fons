@@ -46,7 +46,7 @@ and then locks it:
   seconds, and `--schema-hint=false` (or `FONS_MCP_SCHEMA_HINT=0`) turns it off.
 - **The repository's definitions.** `fons mcp --context fons-context.json` (or
   `FONS_MCP_CONTEXT`) adds what a repository's SQL says about the data, as found by
-  [arche](https://github.com/KooEric/arche) (`arche.py REPO --fons` writes the file): which
+  [arche](https://github.com/Meerkatia/arche) (`arche.py REPO --fons` writes the file): which
   tables the code reads, how it joins them, which rows it keeps and how it computes columns.
   The schema at startup then lists the columns of those tables and only the names of the rest.
   A repository whose definitions do not all fit (arche's text stays under about 4,000
