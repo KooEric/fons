@@ -1,3 +1,7 @@
+<a href="https://kooeric.github.io/ko/"><img src="docs/assets/kooeric.svg" width="168" alt="KooEric Tools"></a>
+
+[설치](https://kooeric.github.io/ko/#install) · [통합 데모](https://kooeric.github.io/ko/#demo) · [사용 가이드](https://kooeric.github.io/ko/projects/fons/)
+
 <img src="docs/assets/fons-icon.svg" width="72" height="72" alt="fons icon">
 
 # fons

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="252" height="52" viewBox="0 0 252 52">
+  <title>KooEric Tools</title>
+  <rect width="252" height="52" rx="10" fill="#f4f6f8"/>
+  <rect x="8" y="18" width="7" height="22" rx="3.5" fill="#7353c2"/><rect x="18" y="12" width="7" height="22" rx="3.5" fill="#265fa7"/><rect x="28" y="18" width="7" height="22" rx="3.5" fill="#236e47"/><rect x="38" y="12" width="7" height="22" rx="3.5" fill="#ab5019"/>
+  <text x="58" y="34" fill="#15202b" font-family="system-ui,sans-serif" font-weight="700" font-size="23">KooEric <tspan font-weight="400">Tools</tspan></text>
+</svg>
