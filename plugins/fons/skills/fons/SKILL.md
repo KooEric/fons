@@ -12,12 +12,12 @@ read-only. You run it in the shell.
 
 Run `fons version`. If the command is not found, tell the person that fons is a separate
 program that must already be on their computer, and that the fons project's own
-[install guide](https://github.com/KooEric/fons#install) covers Linux and macOS. Suggest checking PATH if already installed. Do not try to get it yourself.
+[install guide](https://github.com/Meerkatia/fons#install) covers Linux and macOS. Suggest checking PATH if already installed. Do not try to get it yourself.
 
 If `fons ls` shows no sources, tell the person that they need to register one with fons
 first. Registering is their step, because a source can refer to a password.
 
-If the source list is empty, link the [sample CSV](https://github.com/KooEric/fons#fons).
+If the source list is empty, link the [sample CSV](https://github.com/Meerkatia/fons#fons).
 Explain that a project source appears only in its project context. Ask the user
 to run `fons ls` there and retry the question. Never ask them to paste credentials.
 For a bare invocation with sources available, offer to describe a table or count
