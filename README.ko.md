@@ -1,8 +1,8 @@
-<a href="https://kooeric.github.io/ko/"><img src="docs/assets/kooeric.svg" width="168" alt="KooEric Tools"></a>
+<a href="https://meerkatia.github.io/ko/"><img src="docs/assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
-[설치](https://kooeric.github.io/ko/#install) · [통합 데모](https://kooeric.github.io/ko/#demo) · [사용 가이드](https://kooeric.github.io/ko/projects/fons/)
+[설치](https://meerkatia.github.io/ko/#install) · [통합 데모](https://meerkatia.github.io/ko/#demo) · [사용 가이드](https://meerkatia.github.io/ko/projects/fons/)
 
-<img src="docs/assets/fons-icon.svg" width="72" height="72" alt="fons icon">
+<img src="docs/assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · 수도교 · 수도교 기술자">
 
 # fons
 
@@ -17,7 +17,7 @@ fons는 데이터 소스를 한 번 등록하면 SQL 한 줄로 조회하고 다
 Linux 또는 macOS에서 다음 명령을 실행하세요. 샘플은 임시 폴더에만 등록됩니다.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Meerkatia/fons/main/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 fons version
 ```
@@ -30,7 +30,7 @@ fons sql "select plan, count(*) as users from demo_plans group by plan order by 
 ```
 
 결과는 `free,2`와 `paid,1`입니다. 같은 폴더에서 “demo_plans의 요금제별 인원은?”이라고 물어보세요.
-Codex에서는 `$skill-installer install https://github.com/KooEric/fons/tree/main/plugins/fons/skills/fons`로 설치 후 재시작하세요.
+Codex에서는 `$skill-installer install https://github.com/Meerkatia/fons/tree/main/plugins/fons/skills/fons`로 설치 후 재시작하세요.
 
 ## 실제 데이터 연결
 
@@ -62,7 +62,7 @@ AI 에이전트에는 `fons mcp`로 읽기 전용 도구 다섯 개(`list_source
 
 arche와 함께 쓰면 차이가 더 커집니다. "순매출", "활성 고객"처럼 회사의 정의를 알아야 맞히는 질문 6개를 3번씩 물었습니다. 셸 에이전트에게는 분석 코드(SQL 모델 4개) 사본을 줬고, fons에는 같은 코드를 arche가 요약한 내용을 `fons mcp --context`로 넘겼습니다. fons + arche는 18/18 정답에 입력 토큰 6,822(중앙값), 턴 2, 비용 $0.160이었고, 셸 + 코드는 18/18 정답에 14,704, 턴 4, $0.225였습니다. 입력 토큰은 54%, 비용은 29% 적습니다. 맥락 없이 fons만 쓰면 정의를 알 길이 없어 18개 모두 틀렸습니다. 예제 코드는 작은 파일 4개라서, 저장소가 커질수록 셸 에이전트가 코드를 읽는 비용은 더 늘어납니다.
 
-[Libra](https://github.com/KooEric/de-arsenal/tree/main/packages/libra)(de-arsenal)로 변경을 머지 전에 확인할 때도 비교했습니다. Libra는 SQL 모델의 이전 버전과 새 버전을 fons 소스 안에서 실행하고 건수와 합계만 돌려줍니다. 두 커밋의 arche 실행 결과를 주면, 조건이 바뀐 필터처럼 차이의 원인일 가능성이 있는 줄도 알려 줍니다. 마지막 커밋에서 모델 하나를 바꾼 저장소를 주고 이 변경이 결과를 어떻게 바꾸는지 물었습니다. 변경은 5건(결과가 바뀌지 않는 리팩터링 1건 포함)이고 각각 3번씩 실행했습니다. `libra diff` + fons + arche는 15/15 정답에 입력 토큰 9,006(중앙값), 턴 3, 비용 $0.122였고, 셸 + `sqlite3` + `git`은 15/15 정답에 12,714, 턴 4, $0.179였습니다. 입력 토큰은 29%, 비용은 32% 적습니다. Libra 에이전트의 셸은 `libra`, `git`, `cat`만 실행할 수 있어서 DB에 직접 접근하지 않았습니다. 변경이 작고 데이터가 로컬 파일이었으므로 큰 모델이나 원격 웨어하우스는 측정하지 않았습니다.
+[Libra](https://github.com/Meerkatia/de-arsenal/tree/main/packages/libra)(de-arsenal)로 변경을 머지 전에 확인할 때도 비교했습니다. Libra는 SQL 모델의 이전 버전과 새 버전을 fons 소스 안에서 실행하고 건수와 합계만 돌려줍니다. 두 커밋의 arche 실행 결과를 주면, 조건이 바뀐 필터처럼 차이의 원인일 가능성이 있는 줄도 알려 줍니다. 마지막 커밋에서 모델 하나를 바꾼 저장소를 주고 이 변경이 결과를 어떻게 바꾸는지 물었습니다. 변경은 5건(결과가 바뀌지 않는 리팩터링 1건 포함)이고 각각 3번씩 실행했습니다. `libra diff` + fons + arche는 15/15 정답에 입력 토큰 9,006(중앙값), 턴 3, 비용 $0.122였고, 셸 + `sqlite3` + `git`은 15/15 정답에 12,714, 턴 4, $0.179였습니다. 입력 토큰은 29%, 비용은 32% 적습니다. Libra 에이전트의 셸은 `libra`, `git`, `cat`만 실행할 수 있어서 DB에 직접 접근하지 않았습니다. 변경이 작고 데이터가 로컬 파일이었으므로 큰 모델이나 원격 웨어하우스는 측정하지 않았습니다.
 
 원격으로 쓰려면 `fons mcp --http 127.0.0.1:8765`로 같은 도구를 MCP Streamable HTTP로 엽니다. 앞에 Cloudflare Tunnel + Access(또는 OAuth 제공자)를 두면 로그인한 사람마다 `server.yaml`에 적은 소스만 보이고, 모든 호출이 이름과 함께 기록됩니다. 로그인 설정이 없으면 이 컴퓨터에서만 접속됩니다. 가이드: [docs/remote-mcp.md](docs/remote-mcp.md)
 
@@ -75,8 +75,10 @@ claude mcp add fons -- /절대/경로/fons mcp
 Claude Code 플러그인도 있습니다. `fons-mcp`는 이 MCP 서버와 도구 쓰는 법을 알려 주는 짧은 스킬을 함께 추가합니다. `fons`는 스킬만 있는 플러그인으로, Claude가 셸에서 fons 명령어(`fons tables`, `fons sql`)를 실행합니다. 마스킹, 정책, 조회 기록은 똑같이 적용됩니다. 둘 다 fons 바이너리는 없으니 아래 설치를 먼저 하고 `fons version`이 실행되는지 확인하세요. 플러그인이 무엇을 추가하고 데이터가 어디로 가는지는 [plugins/fons](plugins/fons/README.md)에 적었습니다.
 
 ```
-/plugin marketplace add KooEric/fons
-/plugin install fons@fons        # 또는 fons-mcp@fons
+/plugin marketplace add Meerkatia/skills
+/plugin install fons@meerkatia
+# 또는 /plugin marketplace add Meerkatia/fons
+# /plugin install fons-mcp@fons
 ```
 
 소스마다 `sources.yaml`에 `policy`를 직접 적으면 CLI와 에이전트 모두에 같은 규칙이 걸립니다. 읽을 수 있는 테이블(`allow`, `deny`), 항상 가릴 컬럼(`mask`), 답 하나의 최대 행 수(`max_rows`), 그리고 Redshift·Trino·Presto에서 EXPLAIN 추정 스캔 행 수가 넘으면 거절(`max_scan_rows`)입니다. fons가 확인할 수 없는 쿼리는 거절합니다. 모든 조회는 내 컴퓨터의 `~/.local/state/fons/audit.jsonl`에 남고 `fons log`로 봅니다(누가: CLI 또는 어느 MCP 클라이언트, 어떤 SQL, 몇 행, 거절 이유). 자세한 내용은 [docs/sources-yaml.md#policy](docs/sources-yaml.md#policy)를 보세요.
@@ -84,10 +86,10 @@ Claude Code 플러그인도 있습니다. `fons-mcp`는 이 MCP 서버와 도구
 설치 (Linux·macOS, amd64·arm64):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh   # SHA-256 확인
+curl -fsSL https://raw.githubusercontent.com/Meerkatia/fons/main/install.sh | sh   # SHA-256 확인
 # 또는 Homebrew (이 저장소가 곧 tap입니다)
-brew tap KooEric/fons https://github.com/KooEric/fons
-brew install KooEric/fons/fons
+brew tap Meerkatia/fons https://github.com/Meerkatia/fons
+brew install Meerkatia/fons/fons
 ```
 
 명령과 소스 종류는 [README.md](README.md), 설정 파일 규약은 [docs/sources-yaml.md](docs/sources-yaml.md)를 보세요.

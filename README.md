@@ -1,8 +1,8 @@
-<a href="https://kooeric.github.io/"><img src="docs/assets/kooeric.svg" width="168" alt="KooEric Tools"></a>
+<a href="https://meerkatia.github.io/"><img src="docs/assets/meerkatia.svg" width="168" alt="Meerkatia"></a>
 
-[Install](https://kooeric.github.io/#install) · [Demo](https://kooeric.github.io/#demo) · [Guide](https://kooeric.github.io/projects/fons/)
+[Install](https://meerkatia.github.io/#install) · [Demo](https://meerkatia.github.io/#demo) · [Guide](https://meerkatia.github.io/projects/fons/)
 
-<img src="docs/assets/fons-icon.svg" width="72" height="72" alt="fons icon">
+<img src="docs/assets/meerkatia.webp" width="160" height="160" alt="Meerkatia · Aqueduct · Water engineer">
 
 # fons
 
@@ -57,10 +57,10 @@ fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id
 Install a prebuilt binary from the releases (Linux and macOS, amd64 and arm64):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/KooEric/fons/main/install.sh | sh   # checks SHA-256
+curl -fsSL https://raw.githubusercontent.com/Meerkatia/fons/main/install.sh | sh   # checks SHA-256
 # or Homebrew (this repository is the tap)
-brew tap KooEric/fons https://github.com/KooEric/fons
-brew install KooEric/fons/fons
+brew tap Meerkatia/fons https://github.com/Meerkatia/fons
+brew install Meerkatia/fons/fons
 ```
 
 Run `fons version`. If the installer printed a PATH reminder, run
@@ -82,7 +82,7 @@ go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
 Install the binary first. Paste this into Codex, then restart it:
 
 ```text
-$skill-installer install https://github.com/KooEric/fons/tree/main/plugins/fons/skills/fons
+$skill-installer install https://github.com/Meerkatia/fons/tree/main/plugins/fons/skills/fons
 ```
 
 Check `fons ls` in the project directory. If empty, try the [sample CSV](#fons).
@@ -92,8 +92,8 @@ Check `fons ls` in the project directory. If empty, try the [sample CSV](#fons).
 With fons installed, add it to Claude Code:
 
 ```text
-/plugin marketplace add KooEric/fons
-/plugin install fons@fons
+/plugin marketplace add Meerkatia/skills
+/plugin install fons@meerkatia
 ```
 
 Claude then runs the fons commands in the shell, read-only. `fons-mcp@fons` installs the MCP
@@ -204,8 +204,10 @@ in the shell, with the same masking, policy and audit record.
 Neither includes the fons binary, so install fons first and check that `fons version` runs:
 
 ```
-/plugin marketplace add KooEric/fons
-/plugin install fons@fons        # or fons-mcp@fons
+/plugin marketplace add Meerkatia/skills
+/plugin install fons@meerkatia
+# or /plugin marketplace add Meerkatia/fons
+# /plugin install fons-mcp@fons
 ```
 
 Where data goes with the plugin: [plugins/fons](plugins/fons/README.md#where-data-goes).
@@ -259,7 +261,7 @@ With the context the agent answered with one query, using 54% fewer input tokens
 fons alone got every answer wrong, because nothing told it the definitions. The sample code
 is four small files; a larger repository costs the shell agent more to read.
 
-**With Libra, checking a change before it is merged.** [Libra](https://github.com/KooEric/de-arsenal/tree/main/packages/libra)
+**With Libra, checking a change before it is merged.** [Libra](https://github.com/Meerkatia/de-arsenal/tree/main/packages/libra)
 (de-arsenal) runs the old and new version of a SQL model inside a fons source and returns
 only counts and totals; with arche runs of both commits it names the line that likely
 caused each difference, such as a filter whose condition changed. Each run got a repository
@@ -307,8 +309,8 @@ in your code and data before you trust it.
 | Tool | Job |
 |---|---|
 | **fons** | Reach any source and look at it, read-only |
-| [de-arsenal](https://github.com/KooEric/de-arsenal) | Collect, transform and publish on a schedule; resume without duplicates; `libra` diffs what a SQL change does to the data |
-| [arche](https://github.com/KooEric/arche) | Map where a code change reaches, down to columns |
+| [de-arsenal](https://github.com/Meerkatia/de-arsenal) | Collect, transform and publish on a schedule; resume without duplicates; `libra` diffs what a SQL change does to the data |
+| [arche](https://github.com/Meerkatia/arche) | Map where a code change reaches, down to columns |
 
 ## License
 
