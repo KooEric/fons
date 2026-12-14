@@ -1,0 +1,26 @@
+name: Bug report
+description: Report an unexpected result with a minimal reproduction
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Use private reporting for security issues. Remove secrets and real user data."
+  - type: input
+    id: environment
+    attributes:
+      label: Product version, OS and install method
+      placeholder: Version or commit, OS, agent and CLI version
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce using synthetic data
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+    validations:
+      required: true

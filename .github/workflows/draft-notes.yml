@@ -1,0 +1,25 @@
+name: Draft release notes
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Summarize commits for maintainer review
+        shell: bash
+        run: |
+          previous=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^ 2>/dev/null || true)
+          range=HEAD
+          if [[ -n "$previous" ]]; then range="$previous..HEAD"; fi
+          {
+            printf '## Changes since %s\n\n' "${previous:-the first commit}"
+            git log --no-merges --format='- %s (%h)' "$range"
+          } >> "$GITHUB_STEP_SUMMARY"
