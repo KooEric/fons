@@ -8,6 +8,10 @@
 
 ### 무엇이든 조회한다. 바이너리 하나로
 
+<img src="docs/assets/terminal/fons.gif" width="760" alt="실제 Bash 실행: 중복 행이 하나 있는 4행짜리 sample.csv를 fons add로 sales 소스에 등록하고, fons sql로 매출 쿼리를 돌려 주문 4건과 매출 176.49를 출력한 뒤, GROUP BY id HAVING count(*) > 1 쿼리로 id 2가 두 번 나온 것을 찾는 장면">
+
+<sub>실제 Bash 실행 기록입니다. CSV를 한 번 등록하고 SQL로 조회해 중복 행을 찾습니다. [녹화 방법](https://github.com/Meerkatia/meerkatia.github.io/tree/main/_demo/terminal)</sub>
+
 fons는 데이터 소스를 한 번 등록하면 SQL 한 줄로 조회하고 다른 소스와 조인하게 해 주는 Go 단일 바이너리입니다. DuckDB가 안에 들어 있고, 서버나 데몬 없이 명령마다 실행하고 끝납니다.
 
 [설치와 첫 쿼리](#첫-쿼리) · [English](README.md)

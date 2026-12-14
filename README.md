@@ -8,13 +8,70 @@
 
 ### Query anything. One binary.
 
+<img src="docs/assets/terminal/fons.gif" width="760" alt="Real Bash session: a four-row sample.csv with one duplicate row, fons add registers it as the source sales, fons sql runs a revenue query and prints orders 4 and revenue 176.49, and a GROUP BY id HAVING count(*) > 1 query finds id 2 twice">
+
+<sub>A real run, recorded in Bash: register a CSV once, query it with SQL, find the duplicate row. [How it was recorded](https://github.com/Meerkatia/meerkatia.github.io/tree/main/_demo/terminal)</sub>
+
 fons registers a data source once and lets you query it, and join it with any other source,
 in one line of SQL. It is a single Go binary with DuckDB inside. There is no server and no
 daemon: each command starts, answers and exits.
 
 [Install](#install) · [Claude Code](#claude-code-plugin-two-lines) · [Codex](#codex) · [한국어](README.ko.md)
 
-[Install fons](#install) first. Try this in a Linux or macOS terminal without a database account.
+## Install
+
+Install a prebuilt binary from the releases (Linux and macOS, amd64 and arm64):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Meerkatia/fons/main/install.sh | sh   # checks SHA-256
+# or Homebrew (this repository is the tap)
+brew tap Meerkatia/fons https://github.com/Meerkatia/fons
+brew install Meerkatia/fons/fons
+```
+
+Run `fons version`. If the installer printed a PATH reminder, run
+`export PATH="$HOME/.local/bin:$PATH"` and restart your agent with that PATH.
+
+<details>
+<summary>Build from a source checkout</summary>
+
+Requires Go 1.27+, or any recent Go that downloads it automatically, and a C compiler, since DuckDB is linked in:
+
+```bash
+go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
+```
+
+</details>
+
+### Codex
+
+Install the fons binary first. Run these commands in a terminal and start a new Codex session:
+
+```sh
+codex plugin marketplace add Meerkatia/skills
+codex plugin add fons@meerkatia
+```
+
+Check `fons ls` in the project directory. If empty, try the [first query](#first-query).
+
+### Claude Code plugin: two lines
+
+With fons installed, add it to Claude Code:
+
+```text
+/plugin marketplace add Meerkatia/skills
+/plugin install fons@meerkatia
+```
+
+Claude then runs the fons commands in the shell, read-only. `fons-mcp@fons` installs the MCP
+server instead. Details are under [For AI agents](#for-ai-agents-fons-mcp).
+
+Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the release
+([.github/workflows/release.yml](.github/workflows/release.yml)).
+
+## First query
+
+Try this in a Linux or macOS terminal without a database account.
 
 ```bash
 demo_dir=$(mktemp -d) && cd "$demo_dir" || exit 1
@@ -51,57 +108,6 @@ fons sql "select u.plan, count(*) from shop.public.orders o join users u on u.id
   `--no-mask`. Output stops at 1,000 rows unless you ask for more. Passwords never go in the
   config file: write `${VAR}` and fons reads the environment when the source is used.
 - **Only what you name.** A query opens connections only to the sources it mentions.
-
-## Install
-
-Install a prebuilt binary from the releases (Linux and macOS, amd64 and arm64):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Meerkatia/fons/main/install.sh | sh   # checks SHA-256
-# or Homebrew (this repository is the tap)
-brew tap Meerkatia/fons https://github.com/Meerkatia/fons
-brew install Meerkatia/fons/fons
-```
-
-Run `fons version`. If the installer printed a PATH reminder, run
-`export PATH="$HOME/.local/bin:$PATH"` and restart your agent with that PATH.
-
-<details>
-<summary>Build from a source checkout</summary>
-
-Requires Go 1.27+, or any recent Go that downloads it automatically, and a C compiler, since DuckDB is linked in:
-
-```bash
-go build -trimpath -ldflags "-s -w" -o fons ./cmd/fons
-```
-
-</details>
-
-### Codex
-
-Install the fons binary first. Run these commands in a terminal and start a new Codex session:
-
-```sh
-codex plugin marketplace add Meerkatia/skills
-codex plugin add fons@meerkatia
-```
-
-Check `fons ls` in the project directory. If empty, try the [sample CSV](#fons).
-
-### Claude Code plugin: two lines
-
-With fons installed, add it to Claude Code:
-
-```text
-/plugin marketplace add Meerkatia/skills
-/plugin install fons@meerkatia
-```
-
-Claude then runs the fons commands in the shell, read-only. `fons-mcp@fons` installs the MCP
-server instead. Details are under [For AI agents](#for-ai-agents-fons-mcp).
-
-Maintainers: pushing a tag `vX.Y.Z` builds every platform and publishes the release
-([.github/workflows/release.yml](.github/workflows/release.yml)).
 
 ## Commands
 
