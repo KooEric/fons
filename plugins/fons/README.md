@@ -1,5 +1,7 @@
 # fons plugin for Claude Code
 
+**Query anything. One binary.**
+
 This plugin lets Claude look at and query the data sources you registered with fons:
 CSV and Parquet files, Postgres, MySQL, SQLite, DuckDB, Redshift, Trino (and Hive through
 it), Presto, Snowflake and Spark. Claude can read and cannot change anything.
