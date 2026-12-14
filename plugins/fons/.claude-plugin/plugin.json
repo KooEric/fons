@@ -1,16 +1,16 @@
 {
   "name": "fons",
-  "description": "Lets Claude look at and query your files and databases read-only with the fons command line: CSV and Parquet, Postgres, MySQL, SQLite, DuckDB, Redshift, Trino (Hive), Presto, Snowflake and Spark. Needs the fons program.",
+  "description": "Query anything. One binary. Run read-only SQL across CSV, Parquet, PostgreSQL, MySQL, DuckDB and more. Needs the fons program.",
   "icon": "./.claude-plugin/icon.png",
   "version": "0.6.0",
   "author": {
-    "name": "KooEric",
-    "url": "https://github.com/KooEric"
+    "name": "Meerkatia",
+    "url": "https://github.com/Meerkatia"
   },
-  "homepage": "https://github.com/KooEric/fons",
-  "repository": "https://github.com/KooEric/fons",
+  "homepage": "https://github.com/Meerkatia/fons",
+  "repository": "https://github.com/Meerkatia/fons",
   "license": "Apache-2.0",
-  "privacyPolicyUrl": "https://github.com/KooEric/fons/tree/main/plugins/fons#where-data-goes",
+  "privacyPolicyUrl": "https://github.com/Meerkatia/fons/tree/main/plugins/fons#where-data-goes",
   "keywords": [
     "sql",
     "data",
