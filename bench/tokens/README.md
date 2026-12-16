@@ -78,6 +78,33 @@ python3 run.py --db tpch.sqlite --questions questions_tpch.json --source tpch --
   --arms direct,fons-arche --fons-after ./fons --context fons-context.json --reps 3 [--session]
 ```
 
+Re-run 2026-12-16 (Claude Code 2.1.348, Sonnet 5.5, arche 1.10.1, fons main at ec2318d), with
+fons *without* context as a third arm, so the table shows what arche adds:
+
+| repository | arm | correct | median input | median turns | cost (18 runs) |
+|---|---|---|---|---|---|
+| `repo/` (4 models) | shell + code | 18/18 | 12,543 | 4 | $0.238 |
+| `repo/` (4 models) | fons, no context | 0/18 | 8,868 | 4 | $0.274 |
+| `repo/` (4 models) | fons + arche | 18/18 | 6,366 | 2 | $0.174 |
+| TPC-H, 200 models | shell + code | 18/18 | 22,328 | 5 | $0.305 |
+| TPC-H, 200 models | fons, no context | 3/18 | 5,056 | 2 | $0.139 |
+| TPC-H, 200 models | fons + arche | 18/18 | 8,510 | 3 | $0.152 |
+
+Records: `runs/2026-12-16-sonnet-5-5-repo.jsonl`, `runs/2026-12-16-sonnet-5-5-tpch-200.jsonl`.
+
+```sh
+python3 make_data.py shop.sqlite && fons add shop shop.sqlite
+arche run repo --out /tmp/shop-map --fons
+python3 run.py --db shop.sqlite --questions questions_repo.json --repo repo \
+  --arms direct,fons-after,fons-arche --fons-after "$(command -v fons)" \
+  --context /tmp/shop-map/fons-context.json --reps 3 --out runs/repo.jsonl
+python3 make_tpch.py db tpch.sqlite 0.1 && python3 make_tpch.py repo /tmp/tpch-200 200
+fons add tpch tpch.sqlite && arche run /tmp/tpch-200 --out /tmp/tpch-map --fons
+python3 run.py --db tpch.sqlite --questions questions_tpch.json --source tpch --repo /tmp/tpch-200 \
+  --arms direct,fons-after,fons-arche --fons-after "$(command -v fons)" \
+  --context /tmp/tpch-map/fons-context.json --reps 3 --out runs/tpch-200.jsonl
+```
+
 On your own data (keep the database, questions and transcripts out of git):
 
 ```sh

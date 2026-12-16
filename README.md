@@ -254,20 +254,29 @@ two-turn session). The agent also gets fons's read-only lock, masking, source po
 audit record.
 
 **With arche, on questions that need the company's definitions** ("net revenue", "active
-customers", "revenue" meaning delivered orders only), the gap widens. The shell agent got a
-copy of the analytics code (four SQL models) to read; fons got arche's summary of the same
-code through `fons mcp --context` ([bench/tokens](bench/tokens), 6 questions, 3 runs each):
+customers", "revenue" meaning delivered orders only), fons alone is not enough: nothing tells
+the agent the definitions, so it guesses. [arche](https://github.com/Meerkatia/arche) reads
+them from the SQL code (`arche run REPO --fons` writes `fons-context.json`) and
+`fons mcp --context` hands them to the agent. The shell agent got the code to read instead.
+Six questions, 3 runs each, re-measured 2026-12-16 with Claude Code 2.1.348, Sonnet 5.5,
+arche 1.10.1 ([bench/tokens](bench/tokens)):
 
-| | correct | median input tokens | median turns | cost of 18 runs |
-|---|---|---|---|---|
-| Bash + `sqlite3` + the code | 18/18 | 14,704 | 4 | $0.225 |
-| fons without context | 0/18 | 10,556 | 4 | $0.295 |
-| fons + arche context | 18/18 | 6,822 | 2 | $0.160 |
+| | made-up shop, 4 SQL models | TPC-H SF 0.1, 200 SQL models |
+|---|---|---|
+| Bash + `sqlite3` + the code | 18/18, 12,543 input, 4 turns, $0.238 | 18/18, 22,328 input, 5 turns, $0.305 |
+| fons without context | 0/18, 8,868 input, 4 turns, $0.274 | 3/18, 5,056 input, 2 turns, $0.139 |
+| fons + arche context | 18/18, 6,366 input, 2 turns, $0.174 | 18/18, 8,510 input, 3 turns, $0.152 |
 
-With the context the agent answered with one query, using 54% fewer input tokens and costing
-29% less than the shell agent, which had to grep and read the models first. Without it,
-fons alone got every answer wrong, because nothing told it the definitions. The sample code
-is four small files; a larger repository costs the shell agent more to read.
+Input tokens are the median per question; cost is for the 18 runs. Asked "How many active
+customers do we have?", fons alone answered 581, 2,592 and 4,260; with arche's context it
+answered 1,834 each time, the number the code's `active_customers` model returns. With the
+context the agent needed about half the input tokens of the shell agent on the small
+repository and 62% fewer with 200 models, where it also cost half as much. In a repository
+that large the context names the tables only, and the agent fetches the definitions it needs
+with the `definitions` tool. Both repositories are small and clean and every definition is in
+SQL; a definition kept only in a dashboard tool is not found. Demo and recording:
+[arche docs/examples/with-fons](https://github.com/Meerkatia/arche/tree/main/docs/examples/with-fons).
+(First measured on the shop 2026-12-09, Claude Code 2.1.340: 0/18, 18/18 at 6,822 input, 18/18 at 14,704.)
 
 **With Libra, checking a change before it is merged.** [Libra](https://github.com/Meerkatia/de-arsenal/tree/main/packages/libra)
 (de-arsenal) runs the old and new version of a SQL model inside a fons source and returns
